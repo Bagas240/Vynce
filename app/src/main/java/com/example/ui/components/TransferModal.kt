@@ -1,0 +1,216 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.model.WalletCard
+import com.example.ui.theme.MonoTextStyle
+import com.example.ui.theme.VynceTheme
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TransferModal(
+    open: Boolean,
+    cards: List<WalletCard>,
+    onDismiss: () -> Unit,
+    onTransfer: (fromCardId: String, toCardId: String, amount: Double, note: String) -> Unit
+) {
+    if (!open || cards.size < 2) return
+
+    var fromCardId by remember(open) { mutableStateOf(cards.first().id) }
+    var toCardId by remember(open) { mutableStateOf(cards.getOrNull(1)?.id ?: cards.first().id) }
+    var amountText by remember(open) { mutableStateOf("") }
+    var noteText by remember(open) { mutableStateOf("") }
+
+    var fromExpanded by remember { mutableStateOf(false) }
+    var toExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(open) {
+        if (open) {
+            fromCardId = cards.first().id
+            toCardId = cards.getOrNull(1)?.id ?: cards.first().id
+            amountText = ""
+            noteText = ""
+        }
+    }
+
+    val fromCard = cards.firstOrNull { it.id == fromCardId } ?: cards.first()
+    val toCard = cards.firstOrNull { it.id == toCardId } ?: cards.last()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = VynceTheme.colors.surfaceContainerLowest,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            VynceModalHeader(
+                title = "Transfer between wallets",
+                onClose = onDismiss,
+                closeTag = "transfer_close_button"
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ExposedDropdownMenuBox(
+                    expanded = fromExpanded,
+                    onExpandedChange = { fromExpanded = it },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    OutlinedTextField(
+                        value = fromCard.title,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("From wallet") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = fromExpanded) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                            .testTag("transfer_from_select")
+                    )
+                    ExposedDropdownMenu(
+                        expanded = fromExpanded,
+                        onDismissRequest = { fromExpanded = false }
+                    ) {
+                        cards.forEach { card ->
+                            DropdownMenuItem(
+                                text = { Text(card.title) },
+                                onClick = {
+                                    fromCardId = card.id
+                                    if (toCardId == card.id) {
+                                        toCardId = cards.firstOrNull { it.id != card.id }?.id ?: card.id
+                                    }
+                                    fromExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = toExpanded,
+                    onExpandedChange = { toExpanded = it },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    OutlinedTextField(
+                        value = toCard.title,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("To wallet") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = toExpanded) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                            .testTag("transfer_to_select")
+                    )
+                    ExposedDropdownMenu(
+                        expanded = toExpanded,
+                        onDismissRequest = { toExpanded = false }
+                    ) {
+                        cards.filter { it.id != fromCardId }.forEach { card ->
+                            DropdownMenuItem(
+                                text = { Text(card.title) },
+                                onClick = {
+                                    toCardId = card.id
+                                    toExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it },
+                label = { Text("Amount (USD)") },
+                placeholder = { Text("0.00") },
+                singleLine = true,
+                textStyle = MonoTextStyle,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("transfer_amount_input")
+            )
+
+            OutlinedTextField(
+                value = noteText,
+                onValueChange = { noteText = it },
+                label = { Text("Note (optional)") },
+                placeholder = { Text("e.g. Monthly rebalancing") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("transfer_note_input")
+            )
+
+            val parsedAmount = amountText.toDoubleOrNull()
+            val canSubmit = parsedAmount != null && parsedAmount > 0.0 && fromCardId != toCardId
+            if (fromCardId == toCardId) {
+                Text(
+                    text = "Select two different wallets to transfer.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            VyncePrimaryButton(
+                text = "Confirm transfer",
+                enabled = canSubmit,
+                onClick = {
+                    val amt = parsedAmount ?: return@VyncePrimaryButton
+                    onTransfer(fromCardId, toCardId, amt, noteText)
+                    onDismiss()
+                },
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .testTag("transfer_submit_button")
+            )
+        }
+    }
+}

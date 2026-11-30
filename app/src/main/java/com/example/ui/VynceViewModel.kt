@@ -1,0 +1,524 @@
+package com.example.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.VynceDefaults
+import com.example.data.VynceRepository
+import com.example.data.update.UpdateCheckResult
+import com.example.model.AllocationGroup
+import com.example.model.AppSettings
+import com.example.model.AuthStage
+import com.example.model.CardColorKey
+import com.example.model.CurrencyCode
+import com.example.model.DebtKind
+import com.example.model.DebtRecord
+import com.example.model.NotificationItem
+import com.example.model.PageId
+import com.example.model.SavingPot
+import com.example.model.SpendingCategory
+import com.example.model.ThemeMode
+import com.example.model.TransactionItem
+import com.example.model.TransactionKind
+import com.example.model.UserProfile
+import com.example.model.WalletCard
+import com.example.model.WalletItemType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.abs
+
+data class VynceUiState(
+    val authStage: AuthStage = AuthStage.SPLASH,
+    val cards: List<WalletCard> = VynceDefaults.initialCards,
+    val transactions: List<TransactionItem> = VynceDefaults.initialTransactions,
+    val savingsPots: List<SavingPot> = VynceDefaults.initialPots,
+    val debts: List<DebtRecord> = VynceDefaults.initialDebts,
+    val profile: UserProfile = VynceDefaults.initialProfile,
+    val settings: AppSettings = VynceDefaults.initialSettings,
+    val notifications: List<NotificationItem> = VynceDefaults.initialNotifications,
+    val activePage: PageId = PageId.DASHBOARD,
+    val quickAddOpen: Boolean = false,
+    val quickAddInitialKind: TransactionKind = TransactionKind.INCOME,
+    val quickAddInitialCardId: String = "",
+    val transferOpen: Boolean = false,
+    val notificationsOpen: Boolean = false,
+    val streakOpen: Boolean = false,
+    val focusedWalletCardId: String? = null,
+    val isCheckingUpdates: Boolean = false,
+    val toastMessage: String? = null
+) {
+    val unreadCount: Int
+        get() = notifications.count { !it.read }
+
+    val netWorthUSD: Double
+        get() = cards.sumOf { it.balance }
+
+    fun formatMoney(
+        amountUSD: Double,
+        signed: Boolean = false,
+        currencyOverride: String? = null
+    ): String {
+        if (settings.privacyMode) {
+            return if (signed) "••••••" else "•••••"
+        }
+
+        val absVal = abs(amountUSD)
+        val signPrefix = when {
+            signed && amountUSD >= 0.0 -> "+"
+            signed && amountUSD < 0.0 -> "-"
+            !signed && amountUSD < 0.0 -> "-"
+            else -> ""
+        }
+
+        if (currencyOverride == "EUR") {
+            val formatted = twoDecimalFormatter.get()?.format(absVal) ?: String.format(Locale.US, "%.2f", absVal)
+            return "$signPrefix€$formatted"
+        }
+
+        val currency = settings.primaryCurrency
+        val converted = absVal * currency.rateFromUSD
+        val formatted = if (currency == CurrencyCode.IDR) {
+            zeroDecimalFormatter.get()?.format(converted) ?: String.format(Locale.US, "%.0f", converted)
+        } else {
+            twoDecimalFormatter.get()?.format(converted) ?: String.format(Locale.US, "%.2f", converted)
+        }
+        return "$signPrefix${currency.symbol}$formatted"
+    }
+
+    private companion object {
+        val twoDecimalFormatter: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
+            NumberFormat.getNumberInstance(Locale.US).apply {
+                minimumFractionDigits = 2
+                maximumFractionDigits = 2
+            }
+        }
+        val zeroDecimalFormatter: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
+            NumberFormat.getNumberInstance(Locale.US).apply {
+                minimumFractionDigits = 0
+                maximumFractionDigits = 0
+            }
+        }
+    }
+}
+
+class VynceViewModel(
+    private val repository: VynceRepository,
+    val appVersionName: String
+) : ViewModel() {
+
+    private data class NavModalState(
+        val authStage: AuthStage = AuthStage.SPLASH,
+        val activePage: PageId = PageId.DASHBOARD,
+        val quickAddOpen: Boolean = false,
+        val quickAddInitialKind: TransactionKind = TransactionKind.INCOME,
+        val quickAddInitialCardId: String = "",
+        val transferOpen: Boolean = false,
+        val notificationsOpen: Boolean = false,
+        val streakOpen: Boolean = false,
+        val focusedWalletCardId: String? = null,
+        val isCheckingUpdates: Boolean = false,
+        val toastMessage: String? = null
+    )
+
+    private val navModalState = MutableStateFlow(NavModalState())
+
+    val uiState: StateFlow<VynceUiState> = combine(
+        repository.stateFlow,
+        navModalState
+    ) { persisted, nav ->
+        VynceUiState(
+            authStage = nav.authStage,
+            cards = persisted.cards,
+            transactions = persisted.transactions,
+            savingsPots = persisted.savingsPots,
+            debts = persisted.debts,
+            profile = persisted.profile,
+            settings = persisted.settings,
+            notifications = persisted.notifications,
+            activePage = nav.activePage,
+            quickAddOpen = nav.quickAddOpen,
+            quickAddInitialKind = nav.quickAddInitialKind,
+            quickAddInitialCardId = nav.quickAddInitialCardId,
+            transferOpen = nav.transferOpen,
+            notificationsOpen = nav.notificationsOpen,
+            streakOpen = nav.streakOpen,
+            focusedWalletCardId = nav.focusedWalletCardId,
+            isCheckingUpdates = nav.isCheckingUpdates,
+            toastMessage = nav.toastMessage
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = VynceUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            repository.ensureInitialized()
+            val persisted = repository.stateFlow.first()
+            delay(1100)
+            val nextStage = if (persisted.profile.onboarded) {
+                AuthStage.PIN_LOCK
+            } else {
+                AuthStage.ONBOARDING
+            }
+            navModalState.value = navModalState.value.copy(authStage = nextStage)
+        }
+    }
+
+    fun completeOnboarding(name: String, username: String, pin: String) {
+        viewModelScope.launch {
+            repository.completeOnboarding(name, username, pin)
+            navModalState.value = navModalState.value.copy(
+                authStage = AuthStage.AUTHENTICATED,
+                activePage = PageId.DASHBOARD
+            )
+            triggerAutoUpdateCheckIfDue()
+        }
+    }
+
+    suspend fun verifyPinAndUnlock(pin: String): Boolean {
+        val ok = repository.verifyPin(pin)
+        if (ok) {
+            navModalState.value = navModalState.value.copy(authStage = AuthStage.AUTHENTICATED)
+            triggerAutoUpdateCheckIfDue()
+        }
+        return ok
+    }
+
+    suspend fun verifyRecoveryUsername(username: String): Boolean {
+        return repository.verifyRecoveryUsername(username)
+    }
+
+    suspend fun resetPinWithUsername(username: String, newPin: String): Boolean {
+        val ok = repository.resetPinWithUsername(username, newPin)
+        if (ok) {
+            navModalState.value = navModalState.value.copy(authStage = AuthStage.AUTHENTICATED)
+            showToast("PIN updated successfully.")
+            triggerAutoUpdateCheckIfDue()
+        }
+        return ok
+    }
+
+    private fun triggerAutoUpdateCheckIfDue() {
+        viewModelScope.launch {
+            repository.checkForGitHubUpdates(currentVersion = appVersionName, manual = false)
+        }
+    }
+
+    fun checkForUpdatesManual() {
+        if (navModalState.value.isCheckingUpdates) return
+        viewModelScope.launch {
+            navModalState.value = navModalState.value.copy(isCheckingUpdates = true)
+            val result = repository.checkForGitHubUpdates(
+                currentVersion = appVersionName,
+                manual = true
+            )
+            navModalState.value = navModalState.value.copy(isCheckingUpdates = false)
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    navModalState.value = navModalState.value.copy(notificationsOpen = true)
+                    showToast("Update ${result.release.tagName} available.")
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    showToast("Vynce v$appVersionName is up to date.")
+                }
+                is UpdateCheckResult.Unavailable -> {
+                    showToast(result.reason)
+                }
+            }
+        }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(autoCheckUpdates = enabled) }
+        }
+    }
+
+    fun setGithubRepo(repoSlug: String) {
+        val cleaned = repoSlug.trim().removePrefix("https://github.com/").trim('/')
+        if (cleaned.isEmpty()) return
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(githubRepo = cleaned, lastUpdateCheckMs = 0L) }
+            showToast("Release repository updated.")
+        }
+    }
+
+    fun lockSession() {
+        navModalState.value = navModalState.value.copy(
+            authStage = AuthStage.PIN_LOCK,
+            activePage = PageId.DASHBOARD,
+            quickAddOpen = false,
+            transferOpen = false,
+            notificationsOpen = false,
+            streakOpen = false
+        )
+    }
+
+    fun eraseAllData() {
+        viewModelScope.launch {
+            repository.eraseAllData()
+            navModalState.value = NavModalState(authStage = AuthStage.ONBOARDING)
+        }
+    }
+
+    fun setActivePage(page: PageId) {
+        navModalState.value = navModalState.value.copy(activePage = page)
+    }
+
+    fun openQuickAdd(kind: TransactionKind = TransactionKind.INCOME, cardId: String = "") {
+        val resolvedCardId = cardId.ifEmpty { uiState.value.cards.firstOrNull()?.id ?: "" }
+        navModalState.value = navModalState.value.copy(
+            quickAddOpen = true,
+            quickAddInitialKind = kind,
+            quickAddInitialCardId = resolvedCardId
+        )
+    }
+
+    fun closeQuickAdd() {
+        navModalState.value = navModalState.value.copy(quickAddOpen = false)
+    }
+
+    fun setTransferOpen(open: Boolean) {
+        navModalState.value = navModalState.value.copy(transferOpen = open)
+    }
+
+    fun setNotificationsOpen(open: Boolean) {
+        navModalState.value = navModalState.value.copy(notificationsOpen = open)
+    }
+
+    fun setStreakOpen(open: Boolean) {
+        navModalState.value = navModalState.value.copy(streakOpen = open)
+    }
+
+    fun showToast(message: String) {
+        viewModelScope.launch {
+            navModalState.value = navModalState.value.copy(toastMessage = message)
+            delay(2600)
+            if (navModalState.value.toastMessage == message) {
+                navModalState.value = navModalState.value.copy(toastMessage = null)
+            }
+        }
+    }
+
+    fun addTransaction(
+        kind: TransactionKind,
+        amount: Double,
+        title: String,
+        category: SpendingCategory,
+        cardId: String
+    ) {
+        viewModelScope.launch {
+            repository.addTransaction(kind, amount, title, category, cardId)
+        }
+    }
+
+    fun transferBetweenWallets(
+        fromCardId: String,
+        toCardId: String,
+        amount: Double,
+        note: String
+    ) {
+        viewModelScope.launch {
+            repository.transferBetweenWallets(fromCardId, toCardId, amount, note)
+            showToast("Transfer completed.")
+        }
+    }
+
+    fun addWalletCard(
+        type: WalletItemType,
+        category: String,
+        title: String,
+        balance: Double,
+        number: String,
+        color: CardColorKey,
+        icon: String,
+        allocationGroup: AllocationGroup,
+        onCreated: (WalletCard) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val card = repository.addWalletCard(
+                type = type,
+                category = category,
+                title = title,
+                balance = balance,
+                number = number,
+                color = color,
+                icon = icon,
+                allocationGroup = allocationGroup
+            )
+            onCreated(card)
+        }
+    }
+
+    fun reorderCards(orderedIds: List<String>) {
+        viewModelScope.launch {
+            repository.reorderCards(orderedIds)
+        }
+    }
+
+    fun toggleFreezeCard(cardId: String) {
+        viewModelScope.launch {
+            repository.toggleFreezeCard(cardId)
+        }
+    }
+
+    fun topUpPot(potId: String, amount: Double) {
+        viewModelScope.launch {
+            repository.topUpPot(potId, amount)
+        }
+    }
+
+    fun createPot(
+        name: String,
+        goal: Double,
+        targetDate: String,
+        icon: String,
+        accentColor: CardColorKey
+    ) {
+        viewModelScope.launch {
+            repository.createPot(name, goal, targetDate, icon, accentColor)
+        }
+    }
+
+    fun updatePotAutoSave(potId: String, enabled: Boolean, monthlyAmount: Double) {
+        viewModelScope.launch {
+            repository.updatePotAutoSave(potId, enabled, monthlyAmount)
+        }
+    }
+
+    fun addDebt(
+        kind: DebtKind,
+        name: String,
+        note: String,
+        dueDate: String,
+        amount: Double
+    ) {
+        viewModelScope.launch {
+            repository.addDebt(kind, name, note, dueDate, amount)
+        }
+    }
+
+    fun payDebtInstallment(debtId: String, amount: Double) {
+        viewModelScope.launch {
+            repository.payDebtInstallment(debtId, amount)
+        }
+    }
+
+    fun settleDebt(debtId: String) {
+        viewModelScope.launch {
+            repository.settleDebt(debtId)
+        }
+    }
+
+    fun deleteDebt(debtId: String) {
+        viewModelScope.launch {
+            repository.deleteDebt(debtId)
+        }
+    }
+
+    fun updateProfile(
+        name: String,
+        username: String,
+        email: String,
+        phone: String,
+        taxResidency: String
+    ) {
+        viewModelScope.launch {
+            repository.updateProfile(name, username, email, phone, taxResidency)
+            showToast("Personal details updated.")
+        }
+    }
+
+    fun setTheme(theme: ThemeMode) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(theme = theme) }
+        }
+    }
+
+    fun toggleTheme() {
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(theme = if (it.theme == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK)
+            }
+        }
+    }
+
+    fun setPrimaryCurrency(currency: CurrencyCode) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(primaryCurrency = currency) }
+            showToast("Primary currency set to ${currency.label}.")
+        }
+    }
+
+    fun toggleTransactionAlerts() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(transactionAlerts = !it.transactionAlerts) }
+        }
+    }
+
+    fun toggleWeeklyDigest() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(weeklyDigest = !it.weeklyDigest) }
+        }
+    }
+
+    fun toggleDebtSavingsReminders() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(debtSavingsReminders = !it.debtSavingsReminders) }
+        }
+    }
+
+    fun togglePrivacyMode() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(privacyMode = !it.privacyMode) }
+        }
+    }
+
+    fun toggleHapticFeedback() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(hapticFeedback = !it.hapticFeedback) }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        viewModelScope.launch {
+            repository.markAllNotificationsRead()
+        }
+    }
+
+    fun markNotificationRead(id: String) {
+        viewModelScope.launch {
+            repository.markNotificationRead(id)
+        }
+    }
+
+    fun dismissNotification(id: String) {
+        viewModelScope.launch {
+            repository.dismissNotification(id)
+        }
+    }
+
+    suspend fun getExportJson(): String = repository.exportJson()
+
+    suspend fun getExportExcelBytes(): ByteArray = repository.exportExcelBytes()
+
+    companion object {
+        fun factory(repository: VynceRepository, appVersionName: String): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return VynceViewModel(repository, appVersionName) as T
+                }
+            }
+    }
+}

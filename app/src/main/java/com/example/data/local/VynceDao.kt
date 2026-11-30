@@ -1,0 +1,103 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface VynceDao {
+    @Query("SELECT * FROM wallet_cards ORDER BY sortOrder ASC")
+    fun observeCards(): Flow<List<WalletCardEntity>>
+
+    @Query("SELECT * FROM wallet_cards ORDER BY sortOrder ASC")
+    suspend fun getCardsOnce(): List<WalletCardEntity>
+
+    @Query("SELECT COUNT(*) FROM wallet_cards")
+    suspend fun getCardCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCard(card: WalletCardEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCards(cards: List<WalletCardEntity>)
+
+    @Query("DELETE FROM wallet_cards")
+    suspend fun clearCards()
+
+    @Query("SELECT * FROM transactions ORDER BY createdAt DESC")
+    fun observeTransactions(): Flow<List<TransactionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTransaction(tx: TransactionEntity)
+
+    @Query("DELETE FROM transactions")
+    suspend fun clearTransactions()
+
+    @Query("SELECT * FROM saving_pots ORDER BY createdAt DESC")
+    fun observePots(): Flow<List<SavingPotEntity>>
+
+    @Query("SELECT * FROM saving_pots WHERE id = :id LIMIT 1")
+    suspend fun getPotById(id: String): SavingPotEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPot(pot: SavingPotEntity)
+
+    @Query("DELETE FROM saving_pots")
+    suspend fun clearPots()
+
+    @Query("SELECT * FROM debt_records ORDER BY createdAt DESC")
+    fun observeDebts(): Flow<List<DebtRecordEntity>>
+
+    @Query("SELECT * FROM debt_records WHERE id = :id LIMIT 1")
+    suspend fun getDebtById(id: String): DebtRecordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDebt(debt: DebtRecordEntity)
+
+    @Query("DELETE FROM debt_records WHERE id = :id")
+    suspend fun deleteDebtById(id: String)
+
+    @Query("DELETE FROM debt_records")
+    suspend fun clearDebts()
+
+    @Query("SELECT * FROM notifications ORDER BY createdAt DESC")
+    fun observeNotifications(): Flow<List<NotificationEntity>>
+
+    @Query("SELECT * FROM notifications WHERE id = :id LIMIT 1")
+    suspend fun getNotificationById(id: String): NotificationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNotification(notification: NotificationEntity)
+
+    @Query("UPDATE notifications SET read = 1")
+    suspend fun markAllNotificationsRead()
+
+    @Query("UPDATE notifications SET read = 1 WHERE id = :id")
+    suspend fun markNotificationRead(id: String)
+
+    @Query("DELETE FROM notifications WHERE id = :id")
+    suspend fun deleteNotificationById(id: String)
+
+    @Query("DELETE FROM notifications")
+    suspend fun clearNotifications()
+
+    @Query("SELECT * FROM user_profile WHERE id = 1")
+    fun observeProfile(): Flow<UserProfileEntity?>
+
+    @Query("SELECT * FROM user_profile WHERE id = 1 LIMIT 1")
+    suspend fun getProfileOnce(): UserProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfile(profile: UserProfileEntity)
+
+    @Query("SELECT * FROM app_settings WHERE id = 1")
+    fun observeSettings(): Flow<AppSettingsEntity?>
+
+    @Query("SELECT * FROM app_settings WHERE id = 1 LIMIT 1")
+    suspend fun getSettingsOnce(): AppSettingsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSettings(settings: AppSettingsEntity)
+}

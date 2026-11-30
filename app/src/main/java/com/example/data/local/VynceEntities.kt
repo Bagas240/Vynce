@@ -1,0 +1,324 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import com.example.data.security.VaultCrypto
+import com.example.model.AllocationGroup
+import com.example.model.AppSettings
+import com.example.model.CardColorKey
+import com.example.model.CurrencyCode
+import com.example.model.DebtKind
+import com.example.model.DebtRecord
+import com.example.model.DebtStatus
+import com.example.model.NotificationItem
+import com.example.model.PageId
+import com.example.model.PotBadgeColor
+import com.example.model.SavingPot
+import com.example.model.SpendingCategory
+import com.example.model.ThemeMode
+import com.example.model.TransactionItem
+import com.example.model.TransactionKind
+import com.example.model.UserProfile
+import com.example.model.WalletCard
+import com.example.model.WalletItemType
+
+@Entity(tableName = "wallet_cards")
+data class WalletCardEntity(
+    @PrimaryKey val id: String,
+    val sortOrder: Int,
+    val type: String,
+    val category: String,
+    val title: String,
+    val currency: String,
+    val balance: Double,
+    val number: String,
+    val change: String,
+    val color: String,
+    val icon: String,
+    val frozen: Boolean,
+    val allocationGroup: String
+)
+
+@Entity(tableName = "transactions")
+data class TransactionEntity(
+    @PrimaryKey val id: String,
+    val createdAt: Long,
+    val kind: String,
+    val title: String,
+    val subtitle: String,
+    val amount: Double,
+    val category: String,
+    val cardId: String,
+    val toCardId: String?,
+    val icon: String,
+    val timestamp: String
+)
+
+@Entity(tableName = "saving_pots")
+data class SavingPotEntity(
+    @PrimaryKey val id: String,
+    val createdAt: Long,
+    val name: String,
+    val targetDate: String,
+    val saved: Double,
+    val goal: Double,
+    val icon: String,
+    val accentColor: String,
+    val badgeColor: String,
+    val autoSaveEnabled: Boolean,
+    val autoSaveMonthly: Double
+)
+
+@Entity(tableName = "debt_records")
+data class DebtRecordEntity(
+    @PrimaryKey val id: String,
+    val createdAt: Long,
+    val kind: String,
+    val name: String,
+    val initials: String,
+    val note: String,
+    val dueDate: String,
+    val amount: Double,
+    val paidAmount: Double,
+    val status: String
+)
+
+@Entity(tableName = "notifications")
+data class NotificationEntity(
+    @PrimaryKey val id: String,
+    val createdAt: Long,
+    val title: String,
+    val detail: String,
+    val time: String,
+    val read: Boolean,
+    val icon: String,
+    val targetPage: String,
+    val actionUrl: String? = null,
+    val actionLabel: String? = null
+)
+
+@Entity(tableName = "user_profile")
+data class UserProfileEntity(
+    @PrimaryKey val id: Int = 1,
+    val name: String,
+    val username: String,
+    val email: String,
+    val initials: String,
+    val phone: String,
+    val taxResidency: String,
+    val verified: Boolean,
+    val onboarded: Boolean,
+    val pinHash: String,
+    val pinSalt: String,
+    val streakDays: Int,
+    val lastActiveDate: String
+)
+
+@Entity(tableName = "app_settings")
+data class AppSettingsEntity(
+    @PrimaryKey val id: Int = 1,
+    val theme: String,
+    val primaryCurrency: String,
+    val transactionAlerts: Boolean,
+    val weeklyDigest: Boolean,
+    val debtSavingsReminders: Boolean,
+    val privacyMode: Boolean,
+    val hapticFeedback: Boolean,
+    val autoCheckUpdates: Boolean = true,
+    val githubRepo: String = AppSettings.DEFAULT_GITHUB_REPO,
+    val lastUpdateCheckMs: Long = 0L
+)
+
+fun WalletCardEntity.toDomain() = WalletCard(
+    id = id,
+    type = WalletItemType.fromValue(type),
+    category = category,
+    title = VaultCrypto.decrypt(title),
+    currency = currency,
+    balance = balance,
+    number = VaultCrypto.decrypt(number),
+    change = change,
+    color = CardColorKey.fromKey(color),
+    icon = icon,
+    frozen = frozen,
+    allocationGroup = AllocationGroup.fromValue(allocationGroup)
+)
+
+fun WalletCard.toEntity(sortOrder: Int) = WalletCardEntity(
+    id = id,
+    sortOrder = sortOrder,
+    type = type.value,
+    category = category,
+    title = VaultCrypto.encrypt(title),
+    currency = currency,
+    balance = balance,
+    number = VaultCrypto.encrypt(number),
+    change = change,
+    color = color.key,
+    icon = icon,
+    frozen = frozen,
+    allocationGroup = allocationGroup.value
+)
+
+fun TransactionEntity.toDomain() = TransactionItem(
+    id = id,
+    kind = TransactionKind.fromValue(kind),
+    title = VaultCrypto.decrypt(title),
+    subtitle = VaultCrypto.decrypt(subtitle),
+    amount = amount,
+    category = SpendingCategory.fromDisplayName(category),
+    cardId = cardId,
+    toCardId = toCardId,
+    icon = icon,
+    timestamp = timestamp
+)
+
+fun TransactionItem.toEntity(createdAt: Long) = TransactionEntity(
+    id = id,
+    createdAt = createdAt,
+    kind = kind.value,
+    title = VaultCrypto.encrypt(title),
+    subtitle = VaultCrypto.encrypt(subtitle),
+    amount = amount,
+    category = category.displayName,
+    cardId = cardId,
+    toCardId = toCardId,
+    icon = icon,
+    timestamp = timestamp
+)
+
+fun SavingPotEntity.toDomain() = SavingPot(
+    id = id,
+    name = VaultCrypto.decrypt(name),
+    targetDate = targetDate,
+    saved = saved,
+    goal = goal,
+    icon = icon,
+    accentColor = CardColorKey.fromKey(accentColor),
+    badgeColor = PotBadgeColor.fromValue(badgeColor),
+    autoSaveEnabled = autoSaveEnabled,
+    autoSaveMonthly = autoSaveMonthly
+)
+
+fun SavingPot.toEntity(createdAt: Long) = SavingPotEntity(
+    id = id,
+    createdAt = createdAt,
+    name = VaultCrypto.encrypt(name),
+    targetDate = targetDate,
+    saved = saved,
+    goal = goal,
+    icon = icon,
+    accentColor = accentColor.key,
+    badgeColor = badgeColor.value,
+    autoSaveEnabled = autoSaveEnabled,
+    autoSaveMonthly = autoSaveMonthly
+)
+
+fun DebtRecordEntity.toDomain() = DebtRecord(
+    id = id,
+    kind = DebtKind.fromValue(kind),
+    name = VaultCrypto.decrypt(name),
+    initials = initials,
+    note = VaultCrypto.decrypt(note),
+    dueDate = dueDate,
+    amount = amount,
+    paidAmount = paidAmount,
+    status = DebtStatus.fromDisplayName(status)
+)
+
+fun DebtRecord.toEntity(createdAt: Long) = DebtRecordEntity(
+    id = id,
+    createdAt = createdAt,
+    kind = kind.value,
+    name = VaultCrypto.encrypt(name),
+    initials = initials,
+    note = VaultCrypto.encrypt(note),
+    dueDate = dueDate,
+    amount = amount,
+    paidAmount = paidAmount,
+    status = status.displayName
+)
+
+fun NotificationEntity.toDomain() = NotificationItem(
+    id = id,
+    title = VaultCrypto.decrypt(title),
+    detail = VaultCrypto.decrypt(detail),
+    time = time,
+    read = read,
+    icon = icon,
+    targetPage = PageId.entries.firstOrNull { it.route == targetPage } ?: PageId.DASHBOARD,
+    actionUrl = actionUrl,
+    actionLabel = actionLabel
+)
+
+fun NotificationItem.toEntity(createdAt: Long) = NotificationEntity(
+    id = id,
+    createdAt = createdAt,
+    title = VaultCrypto.encrypt(title),
+    detail = VaultCrypto.encrypt(detail),
+    time = time,
+    read = read,
+    icon = icon,
+    targetPage = targetPage.route,
+    actionUrl = actionUrl,
+    actionLabel = actionLabel
+)
+
+fun UserProfileEntity.toDomain() = UserProfile(
+    name = VaultCrypto.decrypt(name),
+    username = username,
+    email = VaultCrypto.decrypt(email),
+    initials = initials,
+    phone = VaultCrypto.decrypt(phone),
+    taxResidency = VaultCrypto.decrypt(taxResidency),
+    verified = verified,
+    onboarded = onboarded,
+    streakDays = streakDays,
+    lastActiveDate = lastActiveDate
+)
+
+fun UserProfile.toEntity(
+    pinHash: String = "",
+    pinSalt: String = ""
+) = UserProfileEntity(
+    id = 1,
+    name = VaultCrypto.encrypt(name),
+    username = username,
+    email = VaultCrypto.encrypt(email),
+    initials = initials,
+    phone = VaultCrypto.encrypt(phone),
+    taxResidency = VaultCrypto.encrypt(taxResidency),
+    verified = verified,
+    onboarded = onboarded,
+    pinHash = pinHash,
+    pinSalt = pinSalt,
+    streakDays = streakDays,
+    lastActiveDate = lastActiveDate
+)
+
+fun AppSettingsEntity.toDomain() = AppSettings(
+    theme = ThemeMode.fromValue(theme),
+    primaryCurrency = CurrencyCode.fromCode(primaryCurrency),
+    transactionAlerts = transactionAlerts,
+    weeklyDigest = weeklyDigest,
+    debtSavingsReminders = debtSavingsReminders,
+    privacyMode = privacyMode,
+    hapticFeedback = hapticFeedback,
+    autoCheckUpdates = autoCheckUpdates,
+    githubRepo = githubRepo,
+    lastUpdateCheckMs = lastUpdateCheckMs
+)
+
+fun AppSettings.toEntity() = AppSettingsEntity(
+    id = 1,
+    theme = theme.value,
+    primaryCurrency = primaryCurrency.name,
+    transactionAlerts = transactionAlerts,
+    weeklyDigest = weeklyDigest,
+    debtSavingsReminders = debtSavingsReminders,
+    privacyMode = privacyMode,
+    hapticFeedback = hapticFeedback,
+    autoCheckUpdates = autoCheckUpdates,
+    githubRepo = githubRepo,
+    lastUpdateCheckMs = lastUpdateCheckMs
+)

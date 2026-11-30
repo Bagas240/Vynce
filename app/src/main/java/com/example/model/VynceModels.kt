@@ -1,0 +1,293 @@
+package com.example.model
+
+import kotlinx.serialization.Serializable
+
+enum class AuthStage {
+    SPLASH,
+    ONBOARDING,
+    PIN_LOCK,
+    AUTHENTICATED
+}
+
+@Serializable
+enum class PageId(val route: String) {
+    DASHBOARD("dashboard"),
+    WALLET("wallet"),
+    ANALYTICS("analytics"),
+    DEBTS("debts"),
+    SAVINGS("savings"),
+    SETTINGS("settings")
+}
+
+@Serializable
+enum class CardColorKey(val key: String) {
+    CARD_FOREST("card-forest"),
+    CARD_MINT("card-mint"),
+    CARD_SAND("card-sand"),
+    CARD_SLATE("card-slate"),
+    CARD_SAGE("card-sage"),
+    CARD_PLUM("card-plum");
+
+    companion object {
+        fun fromKey(key: String): CardColorKey =
+            entries.firstOrNull { it.key == key } ?: CARD_FOREST
+    }
+}
+
+@Serializable
+enum class WalletItemType(val value: String) {
+    CARD("card"),
+    ASSET("asset");
+
+    companion object {
+        fun fromValue(value: String): WalletItemType =
+            entries.firstOrNull { it.value == value } ?: CARD
+    }
+}
+
+@Serializable
+enum class AllocationGroup(val value: String) {
+    CASH("cash"),
+    STOCKS("stocks"),
+    CRYPTO("crypto");
+
+    companion object {
+        fun fromValue(value: String): AllocationGroup =
+            entries.firstOrNull { it.value == value } ?: CASH
+    }
+}
+
+@Serializable
+data class WalletCard(
+    val id: String,
+    val type: WalletItemType,
+    val category: String,
+    val title: String,
+    val currency: String = "USD",
+    val balance: Double,
+    val number: String,
+    val change: String,
+    val color: CardColorKey,
+    val icon: String,
+    val frozen: Boolean,
+    val allocationGroup: AllocationGroup
+)
+
+@Serializable
+enum class TransactionKind(val value: String) {
+    INCOME("income"),
+    EXPENSE("expense"),
+    TRANSFER("transfer");
+
+    companion object {
+        fun fromValue(value: String): TransactionKind =
+            entries.firstOrNull { it.value == value } ?: EXPENSE
+    }
+}
+
+@Serializable
+enum class SpendingCategory(val displayName: String) {
+    HOUSING_UTILITIES("Housing & Utilities"),
+    GROCERIES_DINING("Groceries & Dining"),
+    TRAVEL_TRANSIT("Travel & Transit"),
+    SUBSCRIPTIONS("Subscriptions"),
+    COFFEE_LEISURE("Coffee & Leisure"),
+    SALARY_TRANSFERS("Salary & Transfers"),
+    DIVIDENDS("Dividends");
+
+    companion object {
+        val expenseCategories = listOf(
+            GROCERIES_DINING,
+            HOUSING_UTILITIES,
+            TRAVEL_TRANSIT,
+            SUBSCRIPTIONS,
+            COFFEE_LEISURE
+        )
+
+        val incomeCategories = listOf(
+            SALARY_TRANSFERS,
+            DIVIDENDS
+        )
+
+        fun fromDisplayName(name: String): SpendingCategory =
+            entries.firstOrNull { it.displayName == name } ?: GROCERIES_DINING
+    }
+}
+
+@Serializable
+data class TransactionItem(
+    val id: String,
+    val kind: TransactionKind,
+    val title: String,
+    val subtitle: String,
+    val amount: Double,
+    val category: SpendingCategory,
+    val cardId: String,
+    val toCardId: String? = null,
+    val icon: String,
+    val timestamp: String
+)
+
+@Serializable
+enum class PotBadgeColor(val value: String) {
+    SECONDARY("secondary"),
+    MINT("mint"),
+    SAND("sand");
+
+    companion object {
+        fun fromValue(value: String): PotBadgeColor =
+            entries.firstOrNull { it.value == value } ?: SECONDARY
+    }
+}
+
+@Serializable
+data class SavingPot(
+    val id: String,
+    val name: String,
+    val targetDate: String,
+    val saved: Double,
+    val goal: Double,
+    val icon: String,
+    val accentColor: CardColorKey,
+    val badgeColor: PotBadgeColor,
+    val autoSaveEnabled: Boolean,
+    val autoSaveMonthly: Double
+)
+
+@Serializable
+enum class DebtKind(val value: String) {
+    RECEIVABLE("receivable"),
+    PAYABLE("payable");
+
+    companion object {
+        fun fromValue(value: String): DebtKind =
+            entries.firstOrNull { it.value == value } ?: RECEIVABLE
+    }
+}
+
+@Serializable
+enum class DebtStatus(val displayName: String) {
+    PENDING("Pending"),
+    DUE_SOON("Due soon"),
+    SCHEDULED("Scheduled"),
+    SETTLED("Settled");
+
+    companion object {
+        fun fromDisplayName(name: String): DebtStatus =
+            entries.firstOrNull { it.displayName == name } ?: PENDING
+    }
+}
+
+@Serializable
+data class DebtRecord(
+    val id: String,
+    val kind: DebtKind,
+    val name: String,
+    val initials: String,
+    val note: String,
+    val dueDate: String,
+    val amount: Double,
+    val paidAmount: Double = 0.0,
+    val status: DebtStatus
+) {
+    val remainingAmount: Double
+        get() = if (status == DebtStatus.SETTLED) 0.0 else (amount - paidAmount).coerceAtLeast(0.0)
+}
+
+@Serializable
+enum class CurrencyCode(val symbol: String, val rateFromUSD: Double, val label: String) {
+    USD("$", 1.0, "USD ($)"),
+    EUR("€", 0.92, "EUR (€)"),
+    GBP("£", 0.79, "GBP (£)"),
+    IDR("Rp", 15800.0, "IDR (Rp)");
+
+    companion object {
+        fun fromCode(code: String): CurrencyCode =
+            entries.firstOrNull { it.name == code } ?: USD
+    }
+}
+
+@Serializable
+enum class ThemeMode(val value: String) {
+    LIGHT("light"),
+    DARK("dark");
+
+    companion object {
+        fun fromValue(value: String): ThemeMode =
+            entries.firstOrNull { it.value == value } ?: LIGHT
+    }
+}
+
+enum class StreakTier(val label: String, val minDays: Int) {
+    EMBER("Yellow Flame", 1),
+    BLAZE("Crimson Flame", 3),
+    PLASMA("Violet Flame", 7),
+    OBSIDIAN("Obsidian Flame", 14),
+    NOVA("Pure White Flame", 30);
+
+    companion object {
+        fun fromDays(days: Int): StreakTier = when {
+            days >= 30 -> NOVA
+            days >= 14 -> OBSIDIAN
+            days >= 7 -> PLASMA
+            days >= 3 -> BLAZE
+            else -> EMBER
+        }
+    }
+}
+
+@Serializable
+data class UserProfile(
+    val name: String,
+    val username: String = "",
+    val email: String = "",
+    val initials: String,
+    val phone: String = "",
+    val taxResidency: String = "",
+    val verified: Boolean = true,
+    val onboarded: Boolean = false,
+    val streakDays: Int = 0,
+    val lastActiveDate: String = ""
+)
+
+@Serializable
+data class AppSettings(
+    val theme: ThemeMode,
+    val primaryCurrency: CurrencyCode,
+    val transactionAlerts: Boolean,
+    val weeklyDigest: Boolean,
+    val debtSavingsReminders: Boolean,
+    val privacyMode: Boolean,
+    val hapticFeedback: Boolean,
+    val autoCheckUpdates: Boolean = true,
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
+    val lastUpdateCheckMs: Long = 0L
+) {
+    companion object {
+        const val DEFAULT_GITHUB_REPO = "Bagas240/hhhhhhhhhhhhhhh"
+    }
+}
+
+@Serializable
+data class NotificationItem(
+    val id: String,
+    val title: String,
+    val detail: String,
+    val time: String,
+    val read: Boolean,
+    val icon: String,
+    val targetPage: PageId,
+    val actionUrl: String? = null,
+    val actionLabel: String? = null
+)
+
+@Serializable
+data class VyncePersistedState(
+    val cards: List<WalletCard>,
+    val transactions: List<TransactionItem>,
+    val savingsPots: List<SavingPot>,
+    val debts: List<DebtRecord>,
+    val profile: UserProfile,
+    val settings: AppSettings,
+    val notifications: List<NotificationItem>
+)
