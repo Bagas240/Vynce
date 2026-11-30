@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -16,12 +17,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +34,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
@@ -47,12 +52,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.ProfileAvatarStore
+import com.example.data.rememberProfileAvatar
 import com.example.model.CurrencyCode
 import com.example.model.PageId
 import com.example.model.ThemeMode
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
 import com.example.ui.VynceUiState
+import com.example.ui.components.GenZAvatarBadge
 import com.example.ui.components.VynceHeroCard
 import com.example.ui.components.VynceModalHeader
 import com.example.ui.components.VyncePrimaryButton
@@ -62,7 +71,9 @@ import com.example.ui.components.iosPressScale
 import com.example.ui.components.vynceIcon
 import com.example.ui.components.vynceStaggeredReveal
 import com.example.ui.theme.VynceTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 private enum class SettingsModalKind {
@@ -111,12 +122,20 @@ fun SettingsScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val workbookBytes = onRequestExportExcelBytes()
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(workbookBytes)
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val workbookBytes = onRequestExportExcelBytes()
+                        val stream = context.contentResolver.openOutputStream(uri)
+                            ?: error("Unable to open output stream")
+                        stream.use { it.write(workbookBytes) }
+                    }
                 }
-                activeModal = null
-                onShowToast("Excel workbook (.xlsx) exported.")
+                if (result.isSuccess) {
+                    activeModal = null
+                    onShowToast("Excel workbook (.xlsx) exported.")
+                } else {
+                    onShowToast("Failed to export Excel workbook.")
+                }
             }
         }
     }
@@ -126,12 +145,20 @@ fun SettingsScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val jsonPayload = onRequestExportJson()
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(jsonPayload.toByteArray(Charsets.UTF_8))
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val jsonPayload = onRequestExportJson()
+                        val stream = context.contentResolver.openOutputStream(uri)
+                            ?: error("Unable to open output stream")
+                        stream.use { it.write(jsonPayload.toByteArray(Charsets.UTF_8)) }
+                    }
                 }
-                activeModal = null
-                onShowToast("JSON backup exported.")
+                if (result.isSuccess) {
+                    activeModal = null
+                    onShowToast("JSON backup exported.")
+                } else {
+                    onShowToast("Failed to export JSON backup.")
+                }
             }
         }
     }
@@ -181,19 +208,14 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(VynceTheme.colors.accent),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = uiState.profile.initials,
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = VynceTheme.colors.onAccent
-                            )
-                        }
+                        val heroAvatar = rememberProfileAvatar()
+                        GenZAvatarBadge(
+                            initials = uiState.profile.initials,
+                            avatarBitmap = heroAvatar,
+                            size = 52.dp,
+                            cornerRadius = 26.dp,
+                            fontSize = 18.sp
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = uiState.profile.name,
@@ -404,6 +426,7 @@ fun SettingsScreen(
             },
             onEraseAllData = {
                 activeModal = null
+                ProfileAvatarStore.clear(context)
                 onEraseAllData()
             }
         )
@@ -561,7 +584,7 @@ private fun DataPrivacySection(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "AES-256-GCM active · Zero device permissions requested",
+                        text = "AES-256-GCM · 120K PBKDF2 · R8 hardened · Sensitive permissions blocked",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -827,7 +850,20 @@ private fun PersonalDetailsSheet(
     var email by remember { mutableStateOf(uiState.profile.email) }
     var phone by remember { mutableStateOf(uiState.profile.phone) }
     var tax by remember { mutableStateOf(uiState.profile.taxResidency) }
-    val cleanedUsername = username.trim().removePrefix("@").replace(" ", "")
+    val cleanedUsername = username.trim().trimStart('@').replace(" ", "")
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val avatarBitmap = rememberProfileAvatar()
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                ProfileAvatarStore.saveFromUri(context, uri)
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -838,6 +874,8 @@ private fun PersonalDetailsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -847,6 +885,46 @@ private fun PersonalDetailsSheet(
                 onClose = onDismiss,
                 closeTag = "personal_close_button"
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GenZAvatarBadge(
+                    initials = uiState.profile.initials,
+                    avatarBitmap = avatarBitmap,
+                    size = 58.dp,
+                    cornerRadius = 18.dp,
+                    fontSize = 20.sp,
+                    showCameraBadge = true,
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Profile photo",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (avatarBitmap != null) "Tap photo to change" else "Tap avatar to upload photo",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (avatarBitmap != null) {
+                    TextButton(onClick = { ProfileAvatarStore.clear(context) }) {
+                        Text(
+                            text = "Remove",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -916,6 +994,8 @@ private fun LinkedAccountsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1001,6 +1081,8 @@ private fun CurrencyPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1069,6 +1151,8 @@ private fun ExportArchiveSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1130,6 +1214,8 @@ private fun UpdateRepoSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1181,6 +1267,8 @@ private fun SignOutSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -46,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.rememberProfileAvatar
 import com.example.model.PageId
 import com.example.model.StreakTier
 import com.example.model.ThemeMode
@@ -287,26 +290,21 @@ private fun CompactTopHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val profileInteraction = remember { MutableInteractionSource() }
-            Box(
+            val avatarBitmap = rememberProfileAvatar()
+            GenZAvatarBadge(
+                initials = uiState.profile.initials,
+                avatarBitmap = avatarBitmap,
+                size = 44.dp,
+                cornerRadius = 22.dp,
+                fontSize = 14.sp,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .size(44.dp)
                     .iosPressScale(profileInteraction, 0.93f)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), CircleShape)
                     .clickable(interactionSource = profileInteraction, indication = null) {
                         onSelectPage(PageId.SETTINGS)
                     }
-                    .testTag("profile_settings_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = uiState.profile.initials,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
+                    .testTag("profile_settings_button")
+            )
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -563,10 +561,22 @@ private fun BottomNavItem(
         label = "navItemColor"
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (selected) 1.12f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
         label = "navIconScale"
     )
+    val iconKickTilt = remember { Animatable(0f) }
+    LaunchedEffect(selected) {
+        if (selected) {
+            iconKickTilt.snapTo(-14f)
+            iconKickTilt.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium)
+            )
+        } else {
+            iconKickTilt.snapTo(0f)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -593,6 +603,7 @@ private fun BottomNavItem(
                 .graphicsLayer {
                     scaleX = iconScale
                     scaleY = iconScale
+                    rotationZ = iconKickTilt.value
                 }
         )
         Text(
@@ -727,19 +738,14 @@ private fun ExpandedNavigationSidebar(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = uiState.profile.initials,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
+                    val sidebarAvatar = rememberProfileAvatar()
+                    GenZAvatarBadge(
+                        initials = uiState.profile.initials,
+                        avatarBitmap = sidebarAvatar,
+                        size = 38.dp,
+                        cornerRadius = 19.dp,
+                        fontSize = 13.sp
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = uiState.profile.name,

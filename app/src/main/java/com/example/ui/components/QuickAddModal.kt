@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -36,12 +39,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
+import com.example.model.CurrencyCode
 import com.example.model.SpendingCategory
 import com.example.model.TransactionKind
 import com.example.model.WalletCard
+import com.example.model.parseMoneyInput
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
+import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,6 +55,7 @@ fun QuickAddModal(
     initialKind: TransactionKind,
     initialCardId: String,
     cards: List<WalletCard>,
+    primaryCurrency: CurrencyCode = CurrencyCode.IDR,
     onDismiss: () -> Unit,
     onSave: (TransactionKind, Double, String, SpendingCategory, String) -> Unit,
     onNavigateToWallet: () -> Unit = {}
@@ -69,7 +75,7 @@ fun QuickAddModal(
         )
     }
 
-    LaunchedEffect(open, initialKind, initialCardId, cards) {
+    LaunchedEffect(open, initialKind, initialCardId) {
         if (open) {
             kind = initialKind
             cardId = initialCardId.ifEmpty { cards.firstOrNull()?.id ?: "" }
@@ -80,6 +86,12 @@ fun QuickAddModal(
             }
             amountText = ""
             titleText = ""
+        }
+    }
+
+    LaunchedEffect(open, cards) {
+        if (open && cards.isNotEmpty() && cards.none { it.id == cardId }) {
+            cardId = cards.first().id
         }
     }
 
@@ -102,6 +114,8 @@ fun QuickAddModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .animateContentSize(
                     animationSpec = spring(
                         dampingRatio = 0.82f,
@@ -113,10 +127,42 @@ fun QuickAddModal(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             VynceModalHeader(
-                title = "Quick add",
+                title = "Log transaction",
                 onClose = onDismiss,
                 closeTag = "quick_add_close_button"
             )
+
+            Surface(
+                onClick = {
+                    onDismiss()
+                    onNavigateToWallet()
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = VynceTheme.colors.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_add_wallet_shortcut")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Ingin tambah kartu / wallet baru?",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Buka Wallet →",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
 
             if (cards.isEmpty()) {
                 VynceSurfaceCard(
@@ -197,8 +243,8 @@ fun QuickAddModal(
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
-                    label = { Text("Amount (USD)") },
-                    placeholder = { Text("0.00") },
+                    label = { Text("Amount (${primaryCurrency.name})") },
+                    placeholder = { Text(if (primaryCurrency == CurrencyCode.IDR) "50.000" else "0.00") },
                     singleLine = true,
                     textStyle = MonoTextStyle,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -211,9 +257,9 @@ fun QuickAddModal(
                 OutlinedTextField(
                     value = titleText,
                     onValueChange = { titleText = it },
-                    label = { Text("Merchant or note") },
+                    label = { Text("Transaction title / note") },
                     placeholder = {
-                        Text(if (kind == TransactionKind.INCOME) "e.g. Salary" else "e.g. Groceries")
+                        Text(if (kind == TransactionKind.INCOME) "e.g. Gaji / Top up" else "e.g. Makan / Tol / Belanja")
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -235,7 +281,7 @@ fun QuickAddModal(
                             value = selectedCard?.title ?: "",
                             onValueChange = {},
                             readOnly = true,
-                            label = { Text("Account") },
+                            label = { Text("Wallet / Card") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = accountExpanded) },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -293,17 +339,18 @@ fun QuickAddModal(
                     }
                 }
 
-                val parsedAmount = amountText.toDoubleOrNull()
+                val parsedAmount = parseMoneyInput(amountText, primaryCurrency)
                 val targetCardId = selectedCard?.id ?: ""
                 VyncePrimaryButton(
                     text = "Save entry",
                     enabled = targetCardId.isNotEmpty() && parsedAmount != null && parsedAmount > 0.0,
                     onClick = {
                         val num = parsedAmount ?: return@VyncePrimaryButton
+                        val amountUsdBase = primaryCurrency.toUsdBase(num)
                         val finalTitle = titleText.trim().ifEmpty {
                             if (kind == TransactionKind.INCOME) "Income" else category.displayName
                         }
-                        onSave(kind, num, finalTitle, category, targetCardId)
+                        onSave(kind, amountUsdBase, finalTitle, category, targetCardId)
                         onDismiss()
                     },
                     modifier = Modifier

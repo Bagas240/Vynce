@@ -3,8 +3,11 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.EmoneySyncOutcome
 import com.example.data.VynceDefaults
 import com.example.data.VynceRepository
+import com.example.data.security.AppIntegrityGuard
+import com.example.data.security.VaultCrypto
 import com.example.data.update.UpdateCheckResult
 import com.example.model.AllocationGroup
 import com.example.model.AppSettings
@@ -23,6 +26,8 @@ import com.example.model.TransactionKind
 import com.example.model.UserProfile
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
+import com.example.nfc.EmoneyScanResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,6 +39,7 @@ import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
 
 data class VynceUiState(
     val authStage: AuthStage = AuthStage.SPLASH,
@@ -53,7 +59,9 @@ data class VynceUiState(
     val streakOpen: Boolean = false,
     val focusedWalletCardId: String? = null,
     val isCheckingUpdates: Boolean = false,
-    val toastMessage: String? = null
+    val toastMessage: String? = null,
+    val lastSyncedEmoneyOutcome: EmoneySyncOutcome? = null,
+    val pinLockoutRemainingSec: Int = 0
 ) {
     val unreadCount: Int
         get() = notifications.count { !it.read }
@@ -125,10 +133,14 @@ class VynceViewModel(
         val streakOpen: Boolean = false,
         val focusedWalletCardId: String? = null,
         val isCheckingUpdates: Boolean = false,
-        val toastMessage: String? = null
+        val toastMessage: String? = null,
+        val lastSyncedEmoneyOutcome: EmoneySyncOutcome? = null,
+        val pinLockoutRemainingSec: Int = 0
     )
 
     private val navModalState = MutableStateFlow(NavModalState())
+    private var toastJob: Job? = null
+    private var lockoutJob: Job? = null
 
     val uiState: StateFlow<VynceUiState> = combine(
         repository.stateFlow,
@@ -152,7 +164,9 @@ class VynceViewModel(
             streakOpen = nav.streakOpen,
             focusedWalletCardId = nav.focusedWalletCardId,
             isCheckingUpdates = nav.isCheckingUpdates,
-            toastMessage = nav.toastMessage
+            toastMessage = nav.toastMessage,
+            lastSyncedEmoneyOutcome = nav.lastSyncedEmoneyOutcome,
+            pinLockoutRemainingSec = nav.pinLockoutRemainingSec
         )
     }.stateIn(
         scope = viewModelScope,
@@ -164,32 +178,78 @@ class VynceViewModel(
         viewModelScope.launch {
             repository.ensureInitialized()
             val persisted = repository.stateFlow.first()
-            delay(1100)
+            delay(1850)
             val nextStage = if (persisted.profile.onboarded) {
                 AuthStage.PIN_LOCK
             } else {
                 AuthStage.ONBOARDING
             }
             navModalState.value = navModalState.value.copy(authStage = nextStage)
+            refreshPinCooldownTicker()
         }
     }
 
-    fun completeOnboarding(name: String, username: String, pin: String) {
+    private fun refreshPinCooldownTicker() {
+        val remainingMs = AppIntegrityGuard.remainingCooldownMs()
+        if (remainingMs <= 0L) {
+            navModalState.value = navModalState.value.copy(pinLockoutRemainingSec = 0)
+            return
+        }
+        lockoutJob?.cancel()
+        lockoutJob = viewModelScope.launch {
+            while (true) {
+                val left = AppIntegrityGuard.remainingCooldownMs()
+                if (left <= 0L) {
+                    navModalState.value = navModalState.value.copy(pinLockoutRemainingSec = 0)
+                    break
+                }
+                val secs = ceil(left / 1000.0).toInt().coerceAtLeast(1)
+                navModalState.value = navModalState.value.copy(pinLockoutRemainingSec = secs)
+                delay(1000L)
+            }
+        }
+    }
+
+    fun completeOnboarding(
+        name: String,
+        username: String,
+        pin: String,
+        preferredCurrency: CurrencyCode = CurrencyCode.IDR
+    ) {
+        if (navModalState.value.authStage != AuthStage.ONBOARDING) return
         viewModelScope.launch {
-            repository.completeOnboarding(name, username, pin)
+            AppIntegrityGuard.resetPinRateLimit()
+            repository.completeOnboarding(name, username, pin, preferredCurrency)
             navModalState.value = navModalState.value.copy(
                 authStage = AuthStage.AUTHENTICATED,
-                activePage = PageId.DASHBOARD
+                activePage = PageId.DASHBOARD,
+                pinLockoutRemainingSec = 0
             )
             triggerAutoUpdateCheckIfDue()
         }
     }
 
     suspend fun verifyPinAndUnlock(pin: String): Boolean {
+        val remainingMs = AppIntegrityGuard.remainingCooldownMs()
+        if (remainingMs > 0L) {
+            refreshPinCooldownTicker()
+            return false
+        }
+
         val ok = repository.verifyPin(pin)
         if (ok) {
-            navModalState.value = navModalState.value.copy(authStage = AuthStage.AUTHENTICATED)
+            AppIntegrityGuard.resetPinRateLimit()
+            lockoutJob?.cancel()
+            navModalState.value = navModalState.value.copy(
+                authStage = AuthStage.AUTHENTICATED,
+                pinLockoutRemainingSec = 0
+            )
             triggerAutoUpdateCheckIfDue()
+        } else {
+            val cooldownMs = AppIntegrityGuard.recordFailedPinAttempt()
+            if (cooldownMs > 0L) {
+                refreshPinCooldownTicker()
+            }
         }
         return ok
     }
@@ -201,7 +261,12 @@ class VynceViewModel(
     suspend fun resetPinWithUsername(username: String, newPin: String): Boolean {
         val ok = repository.resetPinWithUsername(username, newPin)
         if (ok) {
-            navModalState.value = navModalState.value.copy(authStage = AuthStage.AUTHENTICATED)
+            AppIntegrityGuard.resetPinRateLimit()
+            lockoutJob?.cancel()
+            navModalState.value = navModalState.value.copy(
+                authStage = AuthStage.AUTHENTICATED,
+                pinLockoutRemainingSec = 0
+            )
             showToast("PIN updated successfully.")
             triggerAutoUpdateCheckIfDue()
         }
@@ -254,25 +319,33 @@ class VynceViewModel(
     }
 
     fun lockSession() {
+        VaultCrypto.clearSessionCache()
         navModalState.value = navModalState.value.copy(
             authStage = AuthStage.PIN_LOCK,
             activePage = PageId.DASHBOARD,
             quickAddOpen = false,
             transferOpen = false,
             notificationsOpen = false,
-            streakOpen = false
+            streakOpen = false,
+            lastSyncedEmoneyOutcome = null
         )
+        refreshPinCooldownTicker()
     }
 
     fun eraseAllData() {
         viewModelScope.launch {
+            AppIntegrityGuard.resetPinRateLimit()
+            lockoutJob?.cancel()
             repository.eraseAllData()
             navModalState.value = NavModalState(authStage = AuthStage.ONBOARDING)
         }
     }
 
     fun setActivePage(page: PageId) {
-        navModalState.value = navModalState.value.copy(activePage = page)
+        navModalState.value = navModalState.value.copy(
+            activePage = page,
+            lastSyncedEmoneyOutcome = if (page == PageId.WALLET) navModalState.value.lastSyncedEmoneyOutcome else null
+        )
     }
 
     fun openQuickAdd(kind: TransactionKind = TransactionKind.INCOME, cardId: String = "") {
@@ -301,12 +374,11 @@ class VynceViewModel(
     }
 
     fun showToast(message: String) {
-        viewModelScope.launch {
+        toastJob?.cancel()
+        toastJob = viewModelScope.launch {
             navModalState.value = navModalState.value.copy(toastMessage = message)
-            delay(2600)
-            if (navModalState.value.toastMessage == message) {
-                navModalState.value = navModalState.value.copy(toastMessage = null)
-            }
+            delay(3000)
+            navModalState.value = navModalState.value.copy(toastMessage = null)
         }
     }
 
@@ -343,6 +415,7 @@ class VynceViewModel(
         color: CardColorKey,
         icon: String,
         allocationGroup: AllocationGroup,
+        currency: String = "IDR",
         onCreated: (WalletCard) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -354,10 +427,33 @@ class VynceViewModel(
                 number = number,
                 color = color,
                 icon = icon,
-                allocationGroup = allocationGroup
+                allocationGroup = allocationGroup,
+                currency = currency
             )
             onCreated(card)
         }
+    }
+
+    fun syncNfcEmoneyScan(result: EmoneyScanResult, showDetectionSheet: Boolean = true) {
+        viewModelScope.launch {
+            val outcome = repository.syncNfcEmoneyScan(result)
+            val currentIds = uiState.value.cards.map { it.id }
+            if (currentIds.isNotEmpty() && currentIds.first() != outcome.card.id && outcome.card.id in currentIds) {
+                repository.reorderCards(listOf(outcome.card.id) + currentIds.filter { it != outcome.card.id })
+            }
+            if (showDetectionSheet) {
+                navModalState.value = navModalState.value.copy(lastSyncedEmoneyOutcome = outcome)
+            }
+            val latestTx = result.lastTransactions.firstOrNull()
+            val actionLabel = if (outcome.createdNew) "ditambahkan" else "diperbarui"
+            val balanceLabel = result.balanceIdr?.let { formatIdrCompact(it) } ?: "Chip terdeteksi"
+            val txLabel = latestTx?.let { " · ${it.typeLabel} ${formatIdrCompact(it.amountIdr)}" }.orEmpty()
+            showToast("${result.issuer.displayName} $actionLabel · $balanceLabel$txLabel")
+        }
+    }
+
+    fun dismissSyncedEmoneySheet() {
+        navModalState.value = navModalState.value.copy(lastSyncedEmoneyOutcome = null)
     }
 
     fun reorderCards(orderedIds: List<String>) {
@@ -511,6 +607,11 @@ class VynceViewModel(
     suspend fun getExportJson(): String = repository.exportJson()
 
     suspend fun getExportExcelBytes(): ByteArray = repository.exportExcelBytes()
+
+    private fun formatIdrCompact(amountIdr: Long): String {
+        val nf = NumberFormat.getNumberInstance(Locale.US)
+        return "Rp${nf.format(amountIdr)}"
+    }
 
     companion object {
         fun factory(repository: VynceRepository, appVersionName: String): ViewModelProvider.Factory =

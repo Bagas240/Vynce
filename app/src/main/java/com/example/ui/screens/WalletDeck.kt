@@ -1,0 +1,879 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.example.model.CardColorKey
+import com.example.model.TransactionItem
+import com.example.model.TransactionKind
+import com.example.model.WalletCard
+import com.example.ui.VynceUiState
+import com.example.ui.components.VyncePrimaryButton
+import com.example.ui.components.VynceSurfaceCard
+import com.example.ui.components.iosPressScale
+import com.example.ui.components.vynceIcon
+import com.example.ui.theme.MonoTextStyle
+import com.example.ui.theme.VynceTheme
+import com.example.ui.theme.containerAndContentColors
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+internal enum class WalletFilter(val id: String, val label: String) {
+    ALL("all", "All"),
+    CARD("card", "Cards"),
+    ASSET("asset", "Assets")
+}
+
+internal data class CardFlowSummary(
+    val inflow: Double,
+    val outflow: Double,
+    val transactions: List<TransactionItem>
+)
+
+internal val WALLET_SWATCHES = listOf(
+    CardColorKey.CARD_MINT to "Sky Blue",
+    CardColorKey.CARD_FOREST to "Cerulean",
+    CardColorKey.CARD_SAND to "Mist",
+    CardColorKey.CARD_SLATE to "Ocean",
+    CardColorKey.CARD_PLUM to "Cobalt"
+)
+
+internal fun computeCardFlowSummary(
+    cardId: String,
+    allTransactions: List<TransactionItem>
+): CardFlowSummary {
+    val related = allTransactions.filter { it.cardId == cardId || it.toCardId == cardId }
+    var inflow = 0.0
+    var outflow = 0.0
+    related.forEach { tx ->
+        when (tx.kind) {
+            TransactionKind.INCOME -> if (tx.cardId == cardId) inflow += tx.amount
+            TransactionKind.EXPENSE -> if (tx.cardId == cardId) outflow += tx.amount
+            TransactionKind.TRANSFER -> {
+                if (tx.toCardId == cardId) inflow += tx.amount
+                if (tx.cardId == cardId) outflow += tx.amount
+            }
+        }
+    }
+    return CardFlowSummary(inflow = inflow, outflow = outflow, transactions = related)
+}
+
+@Composable
+internal fun AppleWalletDeck(
+    visibleCards: List<WalletCard>,
+    filterKey: WalletFilter,
+    isCompletelyEmpty: Boolean,
+    isFanned: Boolean,
+    uiState: VynceUiState,
+    onSetFanned: (Boolean) -> Unit,
+    onBringToFront: (String) -> Unit,
+    onShuffleFrontToBack: (String) -> Unit,
+    onSwapPositions: (Int, Int) -> Unit,
+    onOpenCardActivity: (WalletCard) -> Unit,
+    onRequestAddCard: () -> Unit
+) {
+    if (visibleCards.isEmpty()) {
+        VynceSurfaceCard(
+            containerColor = VynceTheme.colors.surfaceContainerLowest,
+            cornerRadius = 20
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (isCompletelyEmpty) "No cards or assets yet" else "No cards or assets match this filter.",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (isCompletelyEmpty) {
+                    Text(
+                        text = "Add your first bank card, cash wallet, or investment holding to build your deck.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    VyncePrimaryButton(
+                        text = "Add your first card",
+                        containerColor = VynceTheme.colors.accent,
+                        contentColor = VynceTheme.colors.onAccent,
+                        onClick = onRequestAddCard,
+                        modifier = Modifier.testTag("wallet_empty_add_button")
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val cardHeight = 190.dp
+    val peekStep = 34.dp
+    val fannedStep = 68.dp
+    val maxPeekDepth = min(visibleCards.lastIndex, 3)
+
+    val frontCardId = visibleCards.first().id
+    var isFrontFlipped by remember(frontCardId) { mutableStateOf(false) }
+    var draggingCardId by remember { mutableStateOf<String?>(null) }
+    var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+
+    val horizontalSwipeOffset = remember { Animatable(0f) }
+    var swipeJob by remember { mutableStateOf<Job?>(null) }
+    var verticalPullDelta by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(frontCardId) {
+        swipeJob?.cancel()
+        horizontalSwipeOffset.snapTo(0f)
+    }
+
+    LaunchedEffect(filterKey) {
+        draggingCardId = null
+        draggingOffsetY = 0f
+        isFrontFlipped = false
+    }
+
+    val totalHeightTarget = if (isFanned) {
+        (visibleCards.lastIndex * fannedStep.value).dp + cardHeight
+    } else {
+        (maxPeekDepth * peekStep.value).dp + cardHeight
+    }
+
+    val animatedTotalHeight by animateDpAsState(
+        targetValue = totalHeightTarget,
+        animationSpec = spring(
+            dampingRatio = 0.80f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "deckHeight"
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(animatedTotalHeight)
+                .pointerInput(isFanned) {
+                    detectVerticalDragGestures(
+                        onDragStart = { verticalPullDelta = 0f },
+                        onDragEnd = { verticalPullDelta = 0f },
+                        onDragCancel = { verticalPullDelta = 0f }
+                    ) { _, dragAmount ->
+                        verticalPullDelta += dragAmount
+                        val thresholdPx = with(density) { 46.dp.toPx() }
+                        if (!isFanned && verticalPullDelta > thresholdPx) {
+                            onSetFanned(true)
+                            verticalPullDelta = 0f
+                        } else if (isFanned && verticalPullDelta < -thresholdPx) {
+                            onSetFanned(false)
+                            verticalPullDelta = 0f
+                        }
+                    }
+                }
+        ) {
+            visibleCards.forEachIndexed { idx, card ->
+                key(card.id) {
+                    val isFront = idx == 0
+                    val isDraggingThis = draggingCardId == card.id
+                    val (bgColor, fgColor) = card.color.containerAndContentColors()
+                    val displayBalance = if (card.currency == "EUR") {
+                        uiState.formatMoney(card.balance, currencyOverride = "EUR")
+                    } else {
+                        uiState.formatMoney(card.balance)
+                    }
+
+                    val entranceProgress = remember(card.id, filterKey) { Animatable(0f) }
+                    val entranceWobble = remember(card.id, filterKey) { Animatable(0f) }
+                    LaunchedEffect(card.id, filterKey) {
+                        delay((idx.coerceAtMost(5) * 55L))
+                        launch {
+                            entranceProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.68f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                        launch {
+                            val dir = if (idx % 2 == 0) 1f else -1f
+                            entranceWobble.snapTo(4.2f * dir)
+                            entranceWobble.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.34f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                    }
+
+                    val targetY = if (isFanned) {
+                        val visualSlotFromTop = visibleCards.lastIndex - idx
+                        (visualSlotFromTop * fannedStep.value).dp
+                    } else {
+                        val clampedDepth = min(idx, maxPeekDepth)
+                        ((maxPeekDepth - clampedDepth) * peekStep.value).dp
+                    }
+
+                    val targetScale = when {
+                        isDraggingThis -> 1.03f
+                        isFanned -> 1f
+                        else -> (1f - min(idx, maxPeekDepth) * 0.036f).coerceAtLeast(0.86f)
+                    }
+
+                    val targetAlpha = when {
+                        card.frozen -> 0.82f
+                        isFanned || isFront -> 1f
+                        idx > maxPeekDepth -> 0f
+                        else -> (1f - idx * 0.06f).coerceAtLeast(0.78f)
+                    }
+
+                    val animatedY by animateDpAsState(
+                        targetValue = targetY,
+                        animationSpec = spring(
+                            dampingRatio = 0.78f,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "cardY_${card.id}"
+                    )
+                    val animatedScale by animateFloatAsState(
+                        targetValue = targetScale,
+                        animationSpec = spring(
+                            dampingRatio = 0.78f,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "cardScale_${card.id}"
+                    )
+                    val animatedAlpha by animateFloatAsState(
+                        targetValue = targetAlpha,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "cardAlpha_${card.id}"
+                    )
+                    val flipAngle by animateFloatAsState(
+                        targetValue = if (isFront && isFrontFlipped) 180f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.78f,
+                            stiffness = Spring.StiffnessLow
+                        ),
+                        label = "cardFlip_${card.id}"
+                    )
+                    val showBackFace by remember(card.id) {
+                        derivedStateOf { flipAngle > 90f }
+                    }
+
+                    val zOrder = when {
+                        isDraggingThis -> 200f
+                        isFront -> 100f
+                        else -> (100 - idx).toFloat()
+                    }
+
+                    val frontSwipe = horizontalSwipeOffset.value
+                    val swipeX = if (isFront) frontSwipe else (-frontSwipe * (0.06f * idx.coerceAtMost(3)))
+                    val swipeTilt = if (isFront) {
+                        (frontSwipe / 32f).coerceIn(-10f, 10f)
+                    } else {
+                        (-frontSwipe / 90f).coerceIn(-3f, 3f)
+                    }
+                    val dragY = if (isDraggingThis) draggingOffsetY else 0f
+                    val dropOffsetPx = with(density) { ((1f - entranceProgress.value) * -28.dp.toPx()) }
+                    val entranceScale = 0.90f + 0.10f * entranceProgress.value
+
+                    val cardModifier = Modifier
+                        .fillMaxWidth()
+                        .height(cardHeight)
+                        .offset {
+                            IntOffset(
+                                x = swipeX.roundToInt(),
+                                y = animatedY.roundToPx() + dragY.roundToInt() + dropOffsetPx.roundToInt()
+                            )
+                        }
+                        .zIndex(zOrder)
+                        .graphicsLayer {
+                            scaleX = animatedScale * entranceScale
+                            scaleY = animatedScale * entranceScale
+                            alpha = animatedAlpha * entranceProgress.value.coerceIn(0f, 1f)
+                            rotationZ = swipeTilt + entranceWobble.value
+                            rotationY = flipAngle
+                            cameraDistance = 14f * density.density
+                        }
+                        .pointerInput(card.id, isFront, visibleCards.size) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (!isFront) {
+                                        onBringToFront(card.id)
+                                        if (isFanned) onSetFanned(false)
+                                    }
+                                },
+                                onDoubleTap = {
+                                    if (isFront) {
+                                        isFrontFlipped = !isFrontFlipped
+                                    }
+                                }
+                            )
+                        }
+                        .then(
+                            if (isFront && visibleCards.size > 1) {
+                                Modifier.pointerInput(card.id, visibleCards.size) {
+                                    val thresholdPx = with(density) { 88.dp.toPx() }
+                                    detectHorizontalDragGestures(
+                                        onDragEnd = {
+                                            val currentX = horizontalSwipeOffset.value
+                                            swipeJob?.cancel()
+                                            swipeJob = scope.launch {
+                                                if (abs(currentX) > thresholdPx) {
+                                                    val exitTarget = if (currentX > 0) 420f else -420f
+                                                    horizontalSwipeOffset.animateTo(
+                                                        exitTarget,
+                                                        spring(stiffness = Spring.StiffnessMedium)
+                                                    )
+                                                    isFrontFlipped = false
+                                                    onShuffleFrontToBack(card.id)
+                                                    horizontalSwipeOffset.snapTo(0f)
+                                                } else {
+                                                    horizontalSwipeOffset.animateTo(
+                                                        0f,
+                                                        spring(
+                                                            dampingRatio = 0.72f,
+                                                            stiffness = Spring.StiffnessMediumLow
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            swipeJob?.cancel()
+                                            swipeJob = scope.launch {
+                                                horizontalSwipeOffset.animateTo(0f, spring())
+                                            }
+                                        }
+                                    ) { _, dragAmount ->
+                                        swipeJob?.cancel()
+                                        swipeJob = scope.launch {
+                                            horizontalSwipeOffset.snapTo(horizontalSwipeOffset.value + dragAmount)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .pointerInput(card.id, visibleCards.size, isFanned) {
+                            if (visibleCards.size > 1) {
+                                val stepPx = with(density) { (if (isFanned) 62.dp else 32.dp).toPx() }
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        draggingCardId = card.id
+                                        draggingOffsetY = 0f
+                                    },
+                                    onDragEnd = {
+                                        draggingCardId = null
+                                        draggingOffsetY = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggingCardId = null
+                                        draggingOffsetY = 0f
+                                    }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    draggingOffsetY += dragAmount.y
+                                    val currentVisibleIndex = visibleCards.indexOfFirst { it.id == card.id }
+                                    if (currentVisibleIndex >= 0) {
+                                        if (draggingOffsetY < -stepPx && currentVisibleIndex < visibleCards.lastIndex) {
+                                            onSwapPositions(currentVisibleIndex, currentVisibleIndex + 1)
+                                            draggingOffsetY += stepPx
+                                        } else if (draggingOffsetY > stepPx && currentVisibleIndex > 0) {
+                                            onSwapPositions(currentVisibleIndex, currentVisibleIndex - 1)
+                                            draggingOffsetY -= stepPx
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .testTag("wallet_stack_card_${card.id}")
+
+                    val gradientTop = lerp(bgColor, Color.White, 0.14f)
+                    val gradientBottom = lerp(bgColor, Color(0xFF0A2A4A), 0.06f)
+                    val cardBrush = remember(bgColor) {
+                        Brush.linearGradient(
+                            colors = listOf(gradientTop, bgColor, gradientBottom)
+                        )
+                    }
+
+                    Surface(
+                        modifier = cardModifier,
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.Transparent,
+                        contentColor = fgColor,
+                        shadowElevation = if (isDraggingThis) 14.dp else if (isFront) 8.dp else 2.dp,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(cardBrush)
+                        ) {
+                            if (isFront && showBackFace) {
+                                val summary = remember(card.id, uiState.transactions) {
+                                    computeCardFlowSummary(card.id, uiState.transactions)
+                                }
+                                WalletCardBackFace(
+                                    card = card,
+                                    summary = summary,
+                                    uiState = uiState,
+                                    fgColor = fgColor,
+                                    onFlipBack = { isFrontFlipped = false }
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = vynceIcon(card.icon),
+                                                contentDescription = null,
+                                                tint = fgColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = card.title + if (card.frozen) " (Frozen)" else "",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = fgColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = displayBalance,
+                                            style = MonoTextStyle.copy(fontWeight = FontWeight.SemiBold),
+                                            color = fgColor,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    if (isFront) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.Bottom
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (card.number.isNotBlank()) "${card.category} · ${card.number}" else card.category,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = fgColor.copy(alpha = 0.88f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = Color.White.copy(alpha = 0.24f),
+                                                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.32f))
+                                                    ) {
+                                                        Text(
+                                                            text = card.change,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontFeatureSettings = "tnum"
+                                                            ),
+                                                            color = fgColor,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "Double-tap to flip",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = fgColor.copy(alpha = 0.76f)
+                                                    )
+                                                }
+                                            }
+
+                                            val activityInteraction = remember { MutableInteractionSource() }
+                                            Surface(
+                                                onClick = { onOpenCardActivity(card) },
+                                                interactionSource = activityInteraction,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .size(42.dp)
+                                                    .iosPressScale(activityInteraction, 0.90f)
+                                                    .testTag("wallet_card_activity_button_${card.id}"),
+                                                shape = CircleShape,
+                                                color = Color.White,
+                                                contentColor = Color(0xFF081624),
+                                                shadowElevation = 2.dp
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = vynceIcon("arrow_outward"),
+                                                        contentDescription = "Open ${card.title} activity",
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isFanned) {
+                    "Tap any card to bring forward · Hold & drag to reorder"
+                } else {
+                    "Pull down to fan · Swipe front card · Hold to reorder"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (visibleCards.size > 1 && !isFanned) {
+                Text(
+                    text = "1 / ${visibleCards.size}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WalletCardBackFace(
+    card: WalletCard,
+    summary: CardFlowSummary,
+    uiState: VynceUiState,
+    fgColor: Color,
+    onFlipBack: () -> Unit
+) {
+    val totalFlow = (summary.inflow + summary.outflow).takeIf { it > 0.0 } ?: 1.0
+    val inflowShare = (summary.inflow / totalFlow).toFloat().coerceIn(0.08f, 0.92f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { rotationY = 180f }
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${card.title} · Insights",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = fgColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (card.number.isNotBlank()) {
+                    Text(
+                        text = card.number,
+                        style = MonoTextStyle,
+                        color = fgColor.copy(alpha = 0.78f)
+                    )
+                }
+            }
+            Surface(
+                onClick = onFlipBack,
+                modifier = Modifier
+                    .height(32.dp)
+                    .testTag("wallet_card_flip_back_${card.id}"),
+                shape = CircleShape,
+                color = fgColor.copy(alpha = 0.16f),
+                contentColor = fgColor
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = vynceIcon("flip"),
+                        contentDescription = "Flip to front",
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Front",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Inflow ${uiState.formatMoney(summary.inflow)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = fgColor
+                )
+                Text(
+                    text = "Outflow ${uiState.formatMoney(summary.outflow)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = fgColor.copy(alpha = 0.85f)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(fgColor.copy(alpha = 0.18f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(inflowShare)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(fgColor.copy(alpha = 0.9f))
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val recent = summary.transactions.take(2)
+            if (recent.isEmpty()) {
+                Text(
+                    text = "No recent activity logged on this wallet.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fgColor.copy(alpha = 0.75f)
+                )
+            } else {
+                recent.forEach { tx ->
+                    val isIn = tx.kind == TransactionKind.INCOME ||
+                        (tx.kind == TransactionKind.TRANSFER && tx.toCardId == card.id)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = tx.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fgColor.copy(alpha = 0.9f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = uiState.formatMoney(if (isIn) tx.amount else -tx.amount, signed = true),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = fgColor
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PortfolioMixCard(
+    holdingsCount: Int,
+    cashPct: Int,
+    stocksPct: Int,
+    cryptoPct: Int
+) {
+    VynceSurfaceCard(
+        containerColor = VynceTheme.colors.surfaceContainerLow,
+        cornerRadius = 20
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Portfolio mix",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "$holdingsCount holdings",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(12.dp)
+                    .clip(CircleShape)
+                    .background(VynceTheme.colors.surfaceContainerHigh),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (cashPct > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(cashPct.toFloat())
+                            .fillMaxHeight()
+                            .background(VynceTheme.colors.cardForest)
+                    )
+                }
+                if (stocksPct > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(stocksPct.toFloat())
+                            .fillMaxHeight()
+                            .background(VynceTheme.colors.accent)
+                    )
+                }
+                if (cryptoPct > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(cryptoPct.toFloat())
+                            .fillMaxHeight()
+                            .background(VynceTheme.colors.cardPlum)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AllocationLegendItem(
+                    label = "Cash $cashPct%",
+                    dotColor = VynceTheme.colors.cardForest,
+                    modifier = Modifier.weight(1f)
+                )
+                AllocationLegendItem(
+                    label = "Stocks $stocksPct%",
+                    dotColor = VynceTheme.colors.accent,
+                    modifier = Modifier.weight(1f)
+                )
+                AllocationLegendItem(
+                    label = "Crypto $cryptoPct%",
+                    dotColor = VynceTheme.colors.cardPlum,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllocationLegendItem(
+    label: String,
+    dotColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

@@ -32,6 +32,7 @@ data class WalletCardEntity(
     val currency: String,
     val balance: Double,
     val number: String,
+    val nfcUidHex: String = "",
     val change: String,
     val color: String,
     val icon: String,
@@ -132,11 +133,12 @@ data class AppSettingsEntity(
 fun WalletCardEntity.toDomain() = WalletCard(
     id = id,
     type = WalletItemType.fromValue(type),
-    category = category,
+    category = VaultCrypto.decrypt(category),
     title = VaultCrypto.decrypt(title),
     currency = currency,
     balance = balance,
     number = VaultCrypto.decrypt(number),
+    nfcUidHex = VaultCrypto.decrypt(nfcUidHex),
     change = change,
     color = CardColorKey.fromKey(color),
     icon = icon,
@@ -148,11 +150,12 @@ fun WalletCard.toEntity(sortOrder: Int) = WalletCardEntity(
     id = id,
     sortOrder = sortOrder,
     type = type.value,
-    category = category,
+    category = VaultCrypto.encrypt(category),
     title = VaultCrypto.encrypt(title),
     currency = currency,
     balance = balance,
     number = VaultCrypto.encrypt(number),
+    nfcUidHex = VaultCrypto.encrypt(nfcUidHex),
     change = change,
     color = color.key,
     icon = icon,
@@ -266,15 +269,15 @@ fun NotificationItem.toEntity(createdAt: Long) = NotificationEntity(
 
 fun UserProfileEntity.toDomain() = UserProfile(
     name = VaultCrypto.decrypt(name),
-    username = username,
+    username = VaultCrypto.decrypt(username),
     email = VaultCrypto.decrypt(email),
-    initials = initials,
+    initials = VaultCrypto.decrypt(initials),
     phone = VaultCrypto.decrypt(phone),
     taxResidency = VaultCrypto.decrypt(taxResidency),
     verified = verified,
     onboarded = onboarded,
     streakDays = streakDays,
-    lastActiveDate = lastActiveDate
+    lastActiveDate = VaultCrypto.decrypt(lastActiveDate)
 )
 
 fun UserProfile.toEntity(
@@ -283,9 +286,9 @@ fun UserProfile.toEntity(
 ) = UserProfileEntity(
     id = 1,
     name = VaultCrypto.encrypt(name),
-    username = username,
+    username = VaultCrypto.encrypt(username),
     email = VaultCrypto.encrypt(email),
-    initials = initials,
+    initials = VaultCrypto.encrypt(initials),
     phone = VaultCrypto.encrypt(phone),
     taxResidency = VaultCrypto.encrypt(taxResidency),
     verified = verified,
@@ -293,7 +296,7 @@ fun UserProfile.toEntity(
     pinHash = pinHash,
     pinSalt = pinSalt,
     streakDays = streakDays,
-    lastActiveDate = lastActiveDate
+    lastActiveDate = VaultCrypto.encrypt(lastActiveDate)
 )
 
 fun AppSettingsEntity.toDomain() = AppSettings(

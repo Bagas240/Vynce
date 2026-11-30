@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -30,7 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.model.CurrencyCode
 import com.example.model.WalletCard
+import com.example.model.parseMoneyInput
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 
@@ -39,6 +44,7 @@ import com.example.ui.theme.VynceTheme
 fun TransferModal(
     open: Boolean,
     cards: List<WalletCard>,
+    primaryCurrency: CurrencyCode = CurrencyCode.IDR,
     onDismiss: () -> Unit,
     onTransfer: (fromCardId: String, toCardId: String, amount: Double, note: String) -> Unit
 ) {
@@ -61,6 +67,17 @@ fun TransferModal(
         }
     }
 
+    LaunchedEffect(open, cards) {
+        if (open && cards.size >= 2) {
+            if (cards.none { it.id == fromCardId }) {
+                fromCardId = cards.first().id
+            }
+            if (cards.none { it.id == toCardId } || toCardId == fromCardId) {
+                toCardId = cards.firstOrNull { it.id != fromCardId }?.id ?: cards.first().id
+            }
+        }
+    }
+
     val fromCard = cards.firstOrNull { it.id == fromCardId } ?: cards.first()
     val toCard = cards.firstOrNull { it.id == toCardId } ?: cards.last()
 
@@ -73,6 +90,8 @@ fun TransferModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .animateContentSize(
                     animationSpec = spring(
                         dampingRatio = 0.82f,
@@ -166,8 +185,8 @@ fun TransferModal(
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { amountText = it },
-                label = { Text("Amount (USD)") },
-                placeholder = { Text("0.00") },
+                label = { Text("Amount (${primaryCurrency.name})") },
+                placeholder = { Text(if (primaryCurrency == CurrencyCode.IDR) "100.000" else "0.00") },
                 singleLine = true,
                 textStyle = MonoTextStyle,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -189,7 +208,7 @@ fun TransferModal(
                     .testTag("transfer_note_input")
             )
 
-            val parsedAmount = amountText.toDoubleOrNull()
+            val parsedAmount = parseMoneyInput(amountText, primaryCurrency)
             val canSubmit = parsedAmount != null && parsedAmount > 0.0 && fromCardId != toCardId
             if (fromCardId == toCardId) {
                 Text(
@@ -204,7 +223,7 @@ fun TransferModal(
                 enabled = canSubmit,
                 onClick = {
                     val amt = parsedAmount ?: return@VyncePrimaryButton
-                    onTransfer(fromCardId, toCardId, amt, noteText)
+                    onTransfer(fromCardId, toCardId, primaryCurrency.toUsdBase(amt), noteText)
                     onDismiss()
                 },
                 modifier = Modifier

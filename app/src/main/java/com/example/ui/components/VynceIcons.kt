@@ -1,16 +1,17 @@
 package com.example.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AccountBalance
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Contactless
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.CurrencyExchange
 import androidx.compose.material.icons.outlined.DarkMode
@@ -47,11 +49,11 @@ import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Nfc
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Security
@@ -75,7 +77,7 @@ fun vynceIcon(name: String, filled: Boolean = false): ImageVector {
         "home" -> if (filled) Icons.Filled.Home else Icons.Outlined.Home
         "account_balance_wallet" -> if (filled) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet
         "bar_chart" -> Icons.Outlined.BarChart
-        "receipt_long" -> if (filled) Icons.Filled.ReceiptLong else Icons.Outlined.ReceiptLong
+        "receipt_long" -> if (filled) Icons.AutoMirrored.Filled.ReceiptLong else Icons.AutoMirrored.Outlined.ReceiptLong
         "savings" -> if (filled) Icons.Filled.Savings else Icons.Outlined.Savings
         "settings" -> if (filled) Icons.Filled.Settings else Icons.Outlined.Settings
         "notifications" -> Icons.Outlined.Notifications
@@ -97,6 +99,8 @@ fun vynceIcon(name: String, filled: Boolean = false): ImageVector {
         "local_cafe" -> Icons.Outlined.LocalCafe
         "train" -> Icons.Outlined.Train
         "credit_card" -> Icons.Outlined.CreditCard
+        "contactless" -> Icons.Outlined.Contactless
+        "nfc" -> Icons.Outlined.Nfc
         "show_chart" -> Icons.AutoMirrored.Outlined.ShowChart
         "token" -> Icons.Outlined.Token
         "shield" -> Icons.Outlined.Shield

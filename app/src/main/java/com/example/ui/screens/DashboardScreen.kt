@@ -42,6 +42,7 @@ import com.example.ui.VynceUiState
 import com.example.ui.components.VynceHeroCard
 import com.example.ui.components.VynceSurfaceCard
 import com.example.ui.components.iosPressScale
+import com.example.ui.components.vynceCardWobbleReveal
 import com.example.ui.components.vynceIcon
 import com.example.ui.components.vynceStaggeredReveal
 import com.example.ui.theme.VynceTheme
@@ -378,17 +379,19 @@ private fun BalancesSnapshotSection(
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                snapshotCards.chunked(2).forEach { pair ->
+                snapshotCards.chunked(2).forEachIndexed { rowIdx, pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        pair.forEach { card ->
+                        pair.forEachIndexed { colIdx, card ->
                             BalanceSnapshotCard(
                                 card = card,
                                 uiState = uiState,
                                 onClick = onManageWallet,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .vynceCardWobbleReveal(index = rowIdx * 2 + colIdx)
                             )
                         }
                         if (pair.size == 1) {

@@ -66,6 +66,7 @@ data class WalletCard(
     val currency: String = "USD",
     val balance: Double,
     val number: String,
+    val nfcUidHex: String = "",
     val change: String,
     val color: CardColorKey,
     val icon: String,
@@ -201,9 +202,15 @@ enum class CurrencyCode(val symbol: String, val rateFromUSD: Double, val label: 
     GBP("£", 0.79, "GBP (£)"),
     IDR("Rp", 15800.0, "IDR (Rp)");
 
+    fun toUsdBase(inputAmount: Double): Double =
+        if (inputAmount.isFinite()) inputAmount / rateFromUSD else 0.0
+
+    fun fromUsdBase(amountUSD: Double): Double =
+        if (amountUSD.isFinite()) amountUSD * rateFromUSD else 0.0
+
     companion object {
         fun fromCode(code: String): CurrencyCode =
-            entries.firstOrNull { it.name == code } ?: USD
+            entries.firstOrNull { it.name == code } ?: IDR
     }
 }
 
@@ -291,3 +298,31 @@ data class VyncePersistedState(
     val settings: AppSettings,
     val notifications: List<NotificationItem>
 )
+
+private val IDR_THOUSANDS_DOT_REGEX = Regex("^-?\\d{1,3}(\\.\\d{3})+$")
+private val MULTI_DOT_REGEX = Regex("^-?\\d+(\\.\\d{3}){2,}$")
+
+fun parseMoneyInput(raw: String, currency: CurrencyCode = CurrencyCode.USD): Double? {
+    val trimmed = raw.trim()
+        .replace("Rp", "", ignoreCase = true)
+        .replace("$", "")
+        .replace(" ", "")
+    if (trimmed.isEmpty()) return null
+    val lastComma = trimmed.lastIndexOf(',')
+    val lastDot = trimmed.lastIndexOf('.')
+    val normalized = when {
+        lastComma >= 0 && lastDot >= 0 -> {
+            if (lastComma > lastDot) {
+                trimmed.replace(".", "").replace(',', '.')
+            } else {
+                trimmed.replace(",", "")
+            }
+        }
+        lastComma >= 0 -> trimmed.replace(',', '.')
+        MULTI_DOT_REGEX.matches(trimmed) -> trimmed.replace(".", "")
+        currency == CurrencyCode.IDR && IDR_THOUSANDS_DOT_REGEX.matches(trimmed) ->
+            trimmed.replace(".", "")
+        else -> trimmed
+    }
+    return normalized.toDoubleOrNull()?.takeIf { it.isFinite() }
+}

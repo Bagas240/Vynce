@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,15 +50,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.CurrencyCode
 import com.example.model.DebtKind
 import com.example.model.DebtRecord
 import com.example.model.DebtStatus
+import com.example.model.parseMoneyInput
+import kotlin.math.roundToLong
 import com.example.ui.VynceUiState
 import com.example.ui.components.VynceModalHeader
 import com.example.ui.components.VyncePillTabRow
 import com.example.ui.components.VyncePrimaryButton
 import com.example.ui.components.VynceSurfaceCard
 import com.example.ui.components.iosPressScale
+import com.example.ui.components.vynceCardWobbleReveal
 import com.example.ui.components.vynceIcon
 import com.example.ui.components.vynceStaggeredReveal
 import com.example.ui.theme.MonoTextStyle
@@ -177,7 +184,9 @@ fun DebtsScreen(
                 val payableCount = summary.second.second
 
                 VynceSurfaceCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .vynceCardWobbleReveal(index = 0),
                     containerColor = VynceTheme.colors.surfaceContainerLowest,
                     cornerRadius = 20
                 ) {
@@ -228,7 +237,9 @@ fun DebtsScreen(
                 }
 
                 VynceSurfaceCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .vynceCardWobbleReveal(index = 1),
                     containerColor = VynceTheme.colors.surfaceContainerLowest,
                     cornerRadius = 20
                 ) {
@@ -293,12 +304,14 @@ fun DebtsScreen(
 
         item {
             VynceSurfaceCard(
-                modifier = Modifier.animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = 0.84f,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ),
+                modifier = Modifier
+                    .vynceCardWobbleReveal(index = 2, triggerKey = filter)
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = 0.84f,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ),
                 containerColor = VynceTheme.colors.surfaceContainerLowest,
                 cornerRadius = 20
             ) {
@@ -460,6 +473,7 @@ fun DebtsScreen(
 
     if (recordOpen) {
         RecordDebtSheet(
+            primaryCurrency = uiState.settings.primaryCurrency,
             onDismiss = { recordOpen = false },
             onSave = { kind, name, note, dueDate, amount ->
                 onAddDebt(kind, name, note, dueDate, amount)
@@ -491,6 +505,7 @@ fun DebtsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RecordDebtSheet(
+    primaryCurrency: CurrencyCode,
     onDismiss: () -> Unit,
     onSave: (DebtKind, String, String, String, Double) -> Unit
 ) {
@@ -509,6 +524,8 @@ private fun RecordDebtSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -574,8 +591,8 @@ private fun RecordDebtSheet(
                 OutlinedTextField(
                     value = amount,
                     onValueChange = { amount = it },
-                    label = { Text("Amount (USD)") },
-                    placeholder = { Text("120.00") },
+                    label = { Text("Amount (${primaryCurrency.name})") },
+                    placeholder = { Text(if (primaryCurrency == CurrencyCode.IDR) "250.000" else "120.00") },
                     singleLine = true,
                     textStyle = MonoTextStyle,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -609,13 +626,14 @@ private fun RecordDebtSheet(
                     .testTag("record_debt_note_input")
             )
 
-            val parsedAmount = amount.toDoubleOrNull()
+            val parsedAmount = parseMoneyInput(amount, primaryCurrency)
+            val minDebt = if (primaryCurrency == CurrencyCode.IDR) 1000.0 else 1.0
             VyncePrimaryButton(
                 text = "Save record",
-                enabled = name.isNotBlank() && parsedAmount != null && parsedAmount >= 1.0,
+                enabled = name.isNotBlank() && parsedAmount != null && parsedAmount >= minDebt,
                 onClick = {
                     val amt = parsedAmount ?: return@VyncePrimaryButton
-                    onSave(kind, name, note, dueDate, amt)
+                    onSave(kind, name, note, dueDate, primaryCurrency.toUsdBase(amt))
                 },
                 modifier = Modifier
                     .padding(top = 4.dp)
@@ -635,11 +653,20 @@ private fun DebtDetailSheet(
     onToggleSettle: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val currency = uiState.settings.primaryCurrency
     val isReceivable = debt.kind == DebtKind.RECEIVABLE
     val isSettled = debt.status == DebtStatus.SETTLED
-    var installmentInput by remember(debt.id, debt.remainingAmount) {
+    fun formatPresetInput(amountUSD: Double): String {
+        val converted = currency.fromUsdBase(amountUSD)
+        return if (currency == CurrencyCode.IDR) {
+            converted.roundToLong().toString()
+        } else {
+            String.format(Locale.US, "%.2f", converted)
+        }
+    }
+    var installmentInput by remember(debt.id, debt.remainingAmount, currency) {
         mutableStateOf(
-            if (debt.remainingAmount > 0.0) String.format(Locale.US, "%.2f", debt.remainingAmount / 2.0)
+            if (debt.remainingAmount > 0.0) formatPresetInput(debt.remainingAmount / 2.0)
             else ""
         )
     }
@@ -653,6 +680,8 @@ private fun DebtDetailSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -782,7 +811,7 @@ private fun DebtDetailSheet(
                         ).forEach { (label, presetVal) ->
                             Surface(
                                 onClick = {
-                                    installmentInput = String.format(Locale.US, "%.2f", presetVal)
+                                    installmentInput = formatPresetInput(presetVal)
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -811,7 +840,7 @@ private fun DebtDetailSheet(
                         OutlinedTextField(
                             value = installmentInput,
                             onValueChange = { installmentInput = it },
-                            label = { Text("Installment (USD)") },
+                            label = { Text("Installment (${currency.name})") },
                             singleLine = true,
                             textStyle = MonoTextStyle,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -821,12 +850,12 @@ private fun DebtDetailSheet(
                                 .testTag("debt_installment_input")
                         )
 
-                        val parsedInstallment = installmentInput.toDoubleOrNull()
+                        val parsedInstallment = parseMoneyInput(installmentInput, currency)
                         val validInstallment = parsedInstallment != null && parsedInstallment > 0.0
                         Surface(
                             onClick = {
                                 val amt = parsedInstallment ?: return@Surface
-                                onPayInstallment(amt)
+                                onPayInstallment(currency.toUsdBase(amt))
                             },
                             enabled = validInstallment,
                             modifier = Modifier

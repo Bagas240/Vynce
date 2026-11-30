@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,8 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.VynceTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun Modifier.iosPressScale(
@@ -79,16 +84,16 @@ fun Modifier.iosPressScale(
 fun Modifier.vynceStaggeredReveal(index: Int = 0): Modifier {
     val progress = remember { Animatable(0f) }
     val density = LocalDensity.current
-    val initialShiftPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val initialShiftPx = remember(density) { with(density) { 18.dp.toPx() } }
 
     LaunchedEffect(Unit) {
         if (index > 0) {
-            delay((index.coerceAtMost(6) * 35L))
+            delay((index.coerceAtMost(6) * 42L))
         }
         progress.animateTo(
             targetValue = 1f,
             animationSpec = spring(
-                dampingRatio = 0.84f,
+                dampingRatio = 0.78f,
                 stiffness = Spring.StiffnessMediumLow
             )
         )
@@ -96,8 +101,62 @@ fun Modifier.vynceStaggeredReveal(index: Int = 0): Modifier {
 
     return this.graphicsLayer {
         val t = progress.value
-        alpha = t
+        val s = 0.95f + 0.05f * t
+        alpha = t.coerceIn(0f, 1f)
+        scaleX = s
+        scaleY = s
         translationY = (1f - t) * initialShiftPx
+    }
+}
+
+/**
+ * Playful card entrance with spring drop + subtle damped tilt/wobble so cards
+ * visibly settle into place when navigating across tabs.
+ */
+@Composable
+fun Modifier.vynceCardWobbleReveal(
+    index: Int = 0,
+    triggerKey: Any = Unit
+): Modifier {
+    val progress = remember(triggerKey) { Animatable(0f) }
+    val wobble = remember(triggerKey) { Animatable(0f) }
+    val density = LocalDensity.current
+    val initialShiftPx = remember(density) { with(density) { 22.dp.toPx() } }
+    val sign = if (index % 2 == 0) 1f else -1f
+
+    LaunchedEffect(triggerKey) {
+        if (index > 0) {
+            delay((index.coerceAtMost(6) * 50L))
+        }
+        launch {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.72f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+        launch {
+            wobble.snapTo(2.8f * sign)
+            wobble.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.38f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    return this.graphicsLayer {
+        val t = progress.value
+        val s = 0.92f + 0.08f * t
+        alpha = t.coerceIn(0f, 1f)
+        scaleX = s
+        scaleY = s
+        translationY = (1f - t) * initialShiftPx
+        rotationZ = wobble.value
     }
 }
 
@@ -125,19 +184,32 @@ fun VynceHeroCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val base = VynceTheme.colors.heroContainer
+    val heroBrush = remember(base) {
+        Brush.linearGradient(
+            colors = listOf(
+                lerp(base, Color.White, 0.10f),
+                base,
+                lerp(base, Color(0xFF0A2B52), 0.08f)
+            )
+        )
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = VynceTheme.colors.heroContainer,
+        color = Color.Transparent,
         contentColor = VynceTheme.colors.onHeroContainer,
         border = BorderStroke(
             1.dp,
-            if (VynceTheme.colors.isDark) MaterialTheme.colorScheme.outlineVariant
-            else Color.White.copy(alpha = 0.12f)
+            if (VynceTheme.colors.isDark) Color.White.copy(alpha = 0.16f)
+            else Color.White.copy(alpha = 0.24f)
         )
     ) {
         Column(
-            modifier = Modifier.padding(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(heroBrush)
+                .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             content = content
         )

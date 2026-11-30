@@ -18,7 +18,7 @@ import com.example.model.AppSettings
         UserProfileEntity::class,
         AppSettingsEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class VynceDatabase : RoomDatabase() {
@@ -27,6 +27,12 @@ abstract class VynceDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var instance: VynceDatabase? = null
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE wallet_cards ADD COLUMN nfcUidHex TEXT NOT NULL DEFAULT ''")
+            }
+        }
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -76,7 +82,7 @@ abstract class VynceDatabase : RoomDatabase() {
                     VynceDatabase::class.java,
                     "vynce.db"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { instance = it }

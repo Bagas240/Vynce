@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.data.VynceDefaults
+import com.example.data.VynceRepository
 import com.example.data.export.ExcelWorkbookExporter
+import com.example.data.security.AppIntegrityGuard
 import com.example.data.security.VaultCrypto
 import com.example.data.update.GitHubReleaseChecker
 import com.example.model.AllocationGroup
@@ -18,8 +20,15 @@ import com.example.model.TransactionKind
 import com.example.model.VyncePersistedState
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
+import com.example.model.parseMoneyInput
+import com.example.nfc.EmoneyApduParser
+import com.example.nfc.EmoneyIssuer
+import com.example.nfc.EmoneyNfcService
+import com.example.nfc.EmoneyScanResult
+import com.example.nfc.EmoneyTxRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -37,6 +46,92 @@ class VynceCoreTests {
         assertTrue(VaultCrypto.verifyPin("482910", hash, salt))
         assertFalse(VaultCrypto.verifyPin("482911", hash, salt))
         assertFalse(VaultCrypto.verifyPin("482910", hash, ""))
+
+        VaultCrypto.clearSessionCache()
+        assertEquals("plain-value", VaultCrypto.decrypt("plain-value"))
+    }
+
+    @Test
+    fun appIntegrityGuardEnforcesPinBruteForceBackoffAndResetsCleanly() {
+        AppIntegrityGuard.resetPinRateLimit()
+        val baseTime = 1_000_000L
+
+        repeat(4) { attempt ->
+            assertEquals(0L, AppIntegrityGuard.recordFailedPinAttempt(baseTime + attempt))
+            assertEquals(0L, AppIntegrityGuard.remainingCooldownMs(baseTime + attempt))
+        }
+
+        val lockout15s = AppIntegrityGuard.recordFailedPinAttempt(baseTime + 100L)
+        assertEquals(15_000L, lockout15s)
+        assertTrue(AppIntegrityGuard.remainingCooldownMs(baseTime + 1_000L) > 0L)
+
+        val lockout30s = AppIntegrityGuard.recordFailedPinAttempt(baseTime + 20_000L)
+        assertEquals(30_000L, lockout30s)
+
+        AppIntegrityGuard.resetPinRateLimit()
+        assertEquals(0L, AppIntegrityGuard.remainingCooldownMs(baseTime + 20_500L))
+    }
+
+    @Test
+    fun nfcCardSyncClaimsDefaultCreatesNewPerUidAndUpdatesInPlace() {
+        val initialDeck = listOf(VynceDefaults.defaultEmoneyCard)
+
+        val scanCardA = EmoneyScanResult(
+            issuer = EmoneyIssuer.MANDIRI_EMONEY,
+            uidHex = "04:AA:BB:CC:11:22:33",
+            cardNumber = "6032 9841 0001 1111",
+            balanceIdr = 120_000L,
+            lastTransactions = listOf(
+                EmoneyTxRecord(
+                    typeLabel = "Tol / Transportasi",
+                    amountIdr = 15_000L,
+                    dateLabel = "30/11/2026 08:45",
+                    detail = "Gate Jasa Marga"
+                )
+            ),
+            techSummary = "IsoDep / ISO-DEP",
+            statusNote = "OK"
+        )
+
+        // First tap claims the unclaimed default e-Money card
+        val outcome1 = VynceRepository.resolveEmoneyCardSync(initialDeck, scanCardA, nowMs = 1000L)
+        assertFalse(outcome1.createdNew)
+        assertEquals(VynceDefaults.DEFAULT_EMONEY_CARD_ID, outcome1.card.id)
+        assertEquals("04:AA:BB:CC:11:22:33", outcome1.card.nfcUidHex)
+        assertEquals("6032 9841 0001 1111", outcome1.card.number)
+
+        // Second tap with a DIFFERENT card UID automatically creates a distinct WalletCard
+        val deckWithCardA = listOf(outcome1.card)
+        val scanCardB = scanCardA.copy(
+            issuer = EmoneyIssuer.BCA_FLAZZ,
+            uidHex = "04:DD:EE:FF:44:55:66",
+            cardNumber = "0123 4567 8901 2345",
+            balanceIdr = 85_000L
+        )
+        val outcome2 = VynceRepository.resolveEmoneyCardSync(deckWithCardA, scanCardB, nowMs = 2000L)
+        assertTrue(outcome2.createdNew)
+        assertNotEquals(outcome1.card.id, outcome2.card.id)
+        assertEquals("BCA Flazz", outcome2.card.title)
+        assertEquals("04:DD:EE:FF:44:55:66", outcome2.card.nfcUidHex)
+
+        // Re-tapping Card A updates Card A's existing WalletCard balance cleanly in place
+        val deckWithBoth = listOf(outcome2.card, outcome1.card)
+        val rescanCardA = scanCardA.copy(balanceIdr = 95_000L)
+        val outcome3 = VynceRepository.resolveEmoneyCardSync(deckWithBoth, rescanCardA, nowMs = 3000L)
+        assertFalse(outcome3.createdNew)
+        assertEquals(outcome1.card.id, outcome3.card.id)
+        assertEquals(95_000.0, CurrencyCode.IDR.fromUsdBase(outcome3.card.balance), 1.0)
+    }
+
+    @Test
+    fun nfcServiceDebounceFiltersRapidDuplicateUidScans() {
+        val debounce = EmoneyNfcService.ScanDebounceState()
+        assertTrue(debounce.shouldAccept("04:AA:BB:CC", 1000L))
+        debounce.markSeen("04:AA:BB:CC", 1000L)
+
+        assertFalse(debounce.shouldAccept("04:AA:BB:CC", 1800L))
+        assertTrue(debounce.shouldAccept("04:11:22:33", 1800L))
+        assertTrue(debounce.shouldAccept("04:AA:BB:CC", 3000L))
     }
 
     @Test
@@ -160,6 +255,70 @@ class VynceCoreTests {
         assertEquals(
             "'=1+1",
             ExcelWorkbookExporter.neutralizeFormula("=1+1")
+        )
+    }
+
+    @Test
+    fun parseMoneyInputHandlesLocaleSeparatorsAndRejectsInvalidValues() {
+        assertEquals(125.50, parseMoneyInput("125.50")!!, 0.0001)
+        assertEquals(10.50, parseMoneyInput("10,50")!!, 0.0001)
+        assertEquals(1250.50, parseMoneyInput("1.250,50")!!, 0.0001)
+        assertEquals(1250.50, parseMoneyInput("1,250.50")!!, 0.0001)
+        assertEquals(50000.0, parseMoneyInput("50.000", CurrencyCode.IDR)!!, 0.0001)
+        assertEquals(1500000.0, parseMoneyInput("Rp 1.500.000", CurrencyCode.IDR)!!, 0.0001)
+        assertEquals(0.0, parseMoneyInput(" 0 ")!!, 0.0001)
+        assertEquals(-42.5, parseMoneyInput("-42,5")!!, 0.0001)
+        assertNull(parseMoneyInput(""))
+        assertNull(parseMoneyInput("   "))
+        assertNull(parseMoneyInput("NaN"))
+        assertNull(parseMoneyInput("Infinity"))
+        assertNull(parseMoneyInput("abc"))
+    }
+
+    @Test
+    fun defaultsIncludeIdrCurrencyAndSingleEmoneyNfcCard() {
+        assertEquals(CurrencyCode.IDR, VynceDefaults.initialSettings.primaryCurrency)
+        assertEquals(1, VynceDefaults.initialCards.size)
+        val defaultCard = VynceDefaults.initialCards.first()
+        assertEquals(VynceDefaults.DEFAULT_EMONEY_CARD_ID, defaultCard.id)
+        assertEquals("E-Money NFC", defaultCard.category)
+
+        val usdBase = CurrencyCode.IDR.toUsdBase(50_000.0)
+        assertEquals(50_000.0, CurrencyCode.IDR.fromUsdBase(usdBase), 0.01)
+    }
+
+    @Test
+    fun emoneyApduParserExtractsMandiriCardNumberBalanceAndTxRecord() {
+        // 6032 9841 0012 3456 in BCD + SW 90 00
+        val cardInfo = byteArrayOf(
+            0x60, 0x32, 0x98.toByte(), 0x41, 0x00, 0x12, 0x34, 0x56,
+            0x00, 0x00,
+            0x90.toByte(), 0x00
+        )
+        assertEquals("6032 9841 0012 3456", EmoneyApduParser.parseMandiriCardNumber(cardInfo))
+
+        // Rp 75.000 = 0x000124F8 in 4-byte LE -> F8 24 01 00
+        val balResp = byteArrayOf(0xF8.toByte(), 0x24, 0x01, 0x00, 0x90.toByte(), 0x00)
+        assertEquals(75_000L, EmoneyApduParser.parse4ByteLeUnsigned(balResp, 0))
+
+        // Mandiri EF log: type=0x03 (Tol), reserved(3), amount=15000 LE (98 3A 00 00), BCD date 26-11-30 08:45, terminal(4), SW 90 00
+        val logResp = byteArrayOf(
+            0x03, 0x00, 0x00, 0x00,
+            0x98.toByte(), 0x3A, 0x00, 0x00,
+            0x26, 0x11, 0x30, 0x08, 0x45,
+            0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte(),
+            0x90.toByte(), 0x00
+        )
+        val tx = EmoneyApduParser.parseMandiriTxRecord(logResp)
+        assertNotNull(tx)
+        assertEquals("Tol / Transportasi", tx!!.typeLabel)
+        assertEquals(15_000L, tx.amountIdr)
+        assertEquals("30/11/2026 08:45", tx.dateLabel)
+
+        assertTrue(EmoneyApduParser.isDesfireOrIsoSuccess(byteArrayOf(0x91.toByte(), 0x00)))
+        assertEquals(
+            EmoneyIssuer.BCA_FLAZZ,
+            EmoneyApduParser.guessIssuerFromHistorical("FLAZZ".toByteArray(), null, null)
         )
     }
 }

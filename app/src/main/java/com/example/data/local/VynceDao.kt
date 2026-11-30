@@ -29,6 +29,9 @@ interface VynceDao {
     @Query("SELECT * FROM transactions ORDER BY createdAt DESC")
     fun observeTransactions(): Flow<List<TransactionEntity>>
 
+    @Query("SELECT * FROM transactions ORDER BY createdAt DESC")
+    suspend fun getTransactionsOnce(): List<TransactionEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTransaction(tx: TransactionEntity)
 

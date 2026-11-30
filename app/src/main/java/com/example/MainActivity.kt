@@ -10,6 +10,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -17,11 +19,12 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.security.AppIntegrityGuard
 import com.example.model.AuthStage
 import com.example.model.PageId
 import com.example.model.ThemeMode
@@ -48,6 +51,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        AppIntegrityGuard.applyPrivacyWindowFlag(this)
 
         val app = application as VynceApplication
         setContent {
@@ -61,7 +65,7 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val isDark = uiState.settings.theme == ThemeMode.DARK
 
-            SideEffect {
+            LaunchedEffect(isDark) {
                 enableEdgeToEdge(
                     statusBarStyle = if (isDark) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -111,8 +115,15 @@ private fun VynceRoot(
     AnimatedContent(
         targetState = uiState.authStage,
         transitionSpec = {
-            fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                fadeOut(spring(stiffness = Spring.StiffnessMediumLow))
+            (scaleIn(
+                initialScale = 0.94f,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(spring(stiffness = Spring.StiffnessMediumLow))).togetherWith(
+                scaleOut(
+                    targetScale = 1.04f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                ) + fadeOut(spring(stiffness = Spring.StiffnessMediumLow))
+            )
         },
         label = "authStageTransition"
     ) { stage ->
@@ -125,6 +136,7 @@ private fun VynceRoot(
             AuthStage.PIN_LOCK -> PinLockScreen(
                 profile = uiState.profile,
                 hapticEnabled = uiState.settings.hapticFeedback,
+                pinLockoutRemainingSec = uiState.pinLockoutRemainingSec,
                 onVerifyPin = viewModel::verifyPinAndUnlock,
                 onVerifyUsername = viewModel::verifyRecoveryUsername,
                 onResetPin = viewModel::resetPinWithUsername
@@ -157,7 +169,7 @@ private fun AuthenticatedAppContent(
         onTogglePrivacy = viewModel::togglePrivacyMode
     ) {
         val springOffsetSpec = spring<IntOffset>(
-            dampingRatio = 0.86f,
+            dampingRatio = 0.80f,
             stiffness = Spring.StiffnessMediumLow
         )
         AnimatedContent(
@@ -165,11 +177,17 @@ private fun AuthenticatedAppContent(
             transitionSpec = {
                 val forward = targetState.tabOrder() >= initialState.tabOrder()
                 (slideInHorizontally(animationSpec = springOffsetSpec) { width ->
-                    if (forward) width / 5 else -width / 5
-                } + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium))).togetherWith(
+                    if (forward) width / 3 else -width / 3
+                } + scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium))).togetherWith(
                     slideOutHorizontally(animationSpec = springOffsetSpec) { width ->
-                        if (forward) -width / 6 else width / 6
-                    } + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium))
+                        if (forward) -width / 4 else width / 4
+                    } + scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                    ) + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium))
                 )
             },
             label = "iosPageTransition"
@@ -192,7 +210,7 @@ private fun AuthenticatedAppContent(
                     uiState = uiState,
                     widthSizeClass = widthSizeClass,
                     onOpenQuickAdd = viewModel::openQuickAdd,
-                    onAddWalletCard = { type, category, title, balance, number, color, icon, group ->
+                    onAddWalletCard = { type, category, title, balance, number, color, icon, group, currency ->
                         viewModel.addWalletCard(
                             type = type,
                             category = category,
@@ -201,9 +219,13 @@ private fun AuthenticatedAppContent(
                             number = number,
                             color = color,
                             icon = icon,
-                            allocationGroup = group
+                            allocationGroup = group,
+                            currency = currency
                         )
                     },
+                    onSyncNfcScan = viewModel::syncNfcEmoneyScan,
+                    onDismissSyncedEmoneySheet = viewModel::dismissSyncedEmoneySheet,
+                    onSelectPrimaryCurrency = viewModel::setPrimaryCurrency,
                     onToggleFreezeCard = viewModel::toggleFreezeCard,
                     onReorderCards = viewModel::reorderCards
                 )
@@ -257,6 +279,7 @@ private fun AuthenticatedAppContent(
         initialKind = uiState.quickAddInitialKind,
         initialCardId = uiState.quickAddInitialCardId,
         cards = uiState.cards,
+        primaryCurrency = uiState.settings.primaryCurrency,
         onDismiss = viewModel::closeQuickAdd,
         onSave = viewModel::addTransaction,
         onNavigateToWallet = { viewModel.setActivePage(PageId.WALLET) }
@@ -265,6 +288,7 @@ private fun AuthenticatedAppContent(
     TransferModal(
         open = uiState.transferOpen,
         cards = uiState.cards,
+        primaryCurrency = uiState.settings.primaryCurrency,
         onDismiss = { viewModel.setTransferOpen(false) },
         onTransfer = viewModel::transferBetweenWallets
     )
