@@ -21,6 +21,8 @@ import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -28,9 +30,11 @@ import com.example.data.security.AppIntegrityGuard
 import com.example.model.AuthStage
 import com.example.model.PageId
 import com.example.model.ThemeMode
+import com.example.nfc.rememberEmoneyNfcReaderSession
 import com.example.ui.VynceUiState
 import com.example.ui.VynceViewModel
 import com.example.ui.components.AppShell
+import com.example.ui.components.NfcEmoneyModal
 import com.example.ui.components.NotificationsModal
 import com.example.ui.components.QuickAddModal
 import com.example.ui.components.StreakModal
@@ -88,6 +92,7 @@ class MainActivity : ComponentActivity() {
 
             VynceAppTheme(darkTheme = isDark) {
                 VynceRoot(
+                    uiState = uiState,
                     viewModel = viewModel,
                     widthSizeClass = windowSizeClass.widthSizeClass
                 )
@@ -107,10 +112,10 @@ private fun PageId.tabOrder(): Int = when (this) {
 
 @Composable
 private fun VynceRoot(
+    uiState: VynceUiState,
     viewModel: VynceViewModel,
     widthSizeClass: WindowWidthSizeClass
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     AnimatedContent(
         targetState = uiState.authStage,
@@ -158,8 +163,29 @@ private fun AuthenticatedAppContent(
     uiState: VynceUiState,
     widthSizeClass: WindowWidthSizeClass
 ) {
+    val haptics = LocalHapticFeedback.current
+    val nfcReaderSession = rememberEmoneyNfcReaderSession(
+        active = !uiState.quickAddOpen &&
+            !uiState.transferOpen &&
+            !uiState.notificationsOpen &&
+            !uiState.streakOpen &&
+            (uiState.nfcScannerOpen ||
+                (uiState.lastSyncedEmoneyOutcome == null && uiState.nfcScanErrorResult == null)),
+        onCardDetected = { result ->
+            if (uiState.settings.hapticFeedback) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            if (result.connectionLost) {
+                viewModel.reportNfcConnectionLost(result)
+            } else {
+                viewModel.syncNfcEmoneyScan(result, showDetectionSheet = true)
+            }
+        }
+    )
+
     AppShell(
         uiState = uiState,
+        toastMessageFlow = viewModel.toastMessage,
         widthSizeClass = widthSizeClass,
         onSelectPage = viewModel::setActivePage,
         onOpenQuickAdd = { kind -> viewModel.openQuickAdd(kind) },
@@ -223,8 +249,10 @@ private fun AuthenticatedAppContent(
                             currency = currency
                         )
                     },
-                    onSyncNfcScan = viewModel::syncNfcEmoneyScan,
-                    onDismissSyncedEmoneySheet = viewModel::dismissSyncedEmoneySheet,
+                    onOpenNfcScan = {
+                        nfcReaderSession.resetDebounce()
+                        viewModel.openNfcScanner()
+                    },
                     onSelectPrimaryCurrency = viewModel::setPrimaryCurrency,
                     onToggleFreezeCard = viewModel::toggleFreezeCard,
                     onReorderCards = viewModel::reorderCards
@@ -309,5 +337,20 @@ private fun AuthenticatedAppContent(
             viewModel.setActivePage(targetPage)
         },
         onDismissNotification = viewModel::dismissNotification
+    )
+
+    NfcEmoneyModal(
+        open = uiState.nfcScannerOpen ||
+            uiState.lastSyncedEmoneyOutcome != null ||
+            uiState.nfcScanErrorResult != null,
+        hardwareStatus = nfcReaderSession.hardwareStatus,
+        isReading = nfcReaderSession.isReading,
+        detectedOutcome = uiState.lastSyncedEmoneyOutcome,
+        errorResult = uiState.nfcScanErrorResult,
+        onRescan = {
+            nfcReaderSession.resetDebounce()
+            viewModel.rescanNfc()
+        },
+        onDismiss = viewModel::closeNfcScanner
     )
 }

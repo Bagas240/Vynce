@@ -12,8 +12,6 @@ val OnAccentBlueDark = Color(0xFF071B30)
 val SuccessLight = Color(0xFF156E3F)
 val SuccessDark = Color(0xFF68C39A)
 val OnSuccess = Color(0xFFFFFFFF)
-val WarningColor = Color(0xFFB45309)
-val OnWarning = Color(0xFFFFFFFF)
 
 // Light Card Finishes (Calm Cerulean, Bright Sky Azure, Mist Silver, Ocean Steel, Periwinkle, Cobalt)
 val CardForest = Color(0xFF1F6ED4)
@@ -123,6 +121,7 @@ val StreakRed = Color(0xFFEF4444)
 val StreakPurple = Color(0xFF9333EA)
 val StreakBlack = Color(0xFF111827)
 val StreakWhite = Color(0xFFF8FAFC)
+val StreakNovaBadgeBg = Color(0xFF0C3659)
 
 @Immutable
 data class VynceExtendedColors(
@@ -133,7 +132,6 @@ data class VynceExtendedColors(
     val heroSubtext: Color,
     val success: Color,
     val onSuccess: Color,
-    val warning: Color,
     val cardForest: Color,
     val onCardForest: Color,
     val cardMint: Color,

@@ -36,10 +36,7 @@ import com.example.model.CurrencyCode
 import com.example.model.TransactionKind
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
-import com.example.nfc.EmoneyScanResult
-import com.example.nfc.rememberEmoneyNfcReaderSession
 import com.example.ui.VynceUiState
-import com.example.ui.components.NfcEmoneyModal
 import com.example.ui.components.VyncePillTabRow
 import com.example.ui.components.iosPressScale
 import com.example.ui.components.vynceCardWobbleReveal
@@ -55,8 +52,7 @@ fun WalletScreen(
     widthSizeClass: WindowWidthSizeClass,
     onOpenQuickAdd: (TransactionKind, String) -> Unit,
     onAddWalletCard: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String) -> Unit,
-    onSyncNfcScan: (EmoneyScanResult, Boolean) -> Unit,
-    onDismissSyncedEmoneySheet: () -> Unit,
+    onOpenNfcScan: () -> Unit,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
     onToggleFreezeCard: (String) -> Unit,
     onReorderCards: (List<String>) -> Unit
@@ -68,20 +64,7 @@ fun WalletScreen(
     var filter by remember { mutableStateOf(WalletFilter.ALL) }
     var isFanned by remember { mutableStateOf(false) }
     var addModalOpen by remember { mutableStateOf(false) }
-    var nfcScannerOpen by remember { mutableStateOf(false) }
     var activityCard by remember { mutableStateOf<WalletCard?>(null) }
-
-    // Wallet-exclusive NFC listener: automatically syncs card by UID & opens detection sheet
-    // whenever the user taps an e-Money card directly while browsing Wallet.
-    rememberEmoneyNfcReaderSession(
-        active = !addModalOpen && !nfcScannerOpen && activityCard == null && uiState.lastSyncedEmoneyOutcome == null,
-        onCardDetected = { result ->
-            if (uiState.settings.hapticFeedback) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            }
-            onSyncNfcScan(result, true)
-        }
-    )
 
     val visibleCards = remember(uiState.cards, filter) {
         when (filter) {
@@ -188,7 +171,7 @@ fun WalletScreen(
                 ) {
                     val nfcInteraction = remember { MutableInteractionSource() }
                     Surface(
-                        onClick = { nfcScannerOpen = true },
+                        onClick = onOpenNfcScan,
                         interactionSource = nfcInteraction,
                         modifier = Modifier
                             .height(44.dp)
@@ -340,7 +323,7 @@ fun WalletScreen(
                                     onOpenQuickAdd = onOpenQuickAdd,
                                     onToggleFreeze = onToggleFreezeCard,
                                     onOpenActivity = { activityCard = frontCard },
-                                    onOpenNfcScan = { nfcScannerOpen = true }
+                                    onOpenNfcScan = onOpenNfcScan
                                 )
                             }
                         }
@@ -387,7 +370,7 @@ fun WalletScreen(
                             onOpenQuickAdd = onOpenQuickAdd,
                             onToggleFreeze = onToggleFreezeCard,
                             onOpenActivity = { activityCard = frontCard },
-                            onOpenNfcScan = { nfcScannerOpen = true }
+                            onOpenNfcScan = onOpenNfcScan
                         )
                     }
                 }
@@ -417,20 +400,10 @@ fun WalletScreen(
         )
     }
 
-    NfcEmoneyModal(
-        open = nfcScannerOpen || uiState.lastSyncedEmoneyOutcome != null,
-        detectedOutcome = uiState.lastSyncedEmoneyOutcome,
-        onDismiss = {
-            nfcScannerOpen = false
-            onDismissSyncedEmoneySheet()
-        },
-        onCardDetectedSync = { result ->
-            onSyncNfcScan(result, true)
-        }
-    )
-
     activityCard?.let { targetCard ->
-        val summary = computeCardFlowSummary(targetCard.id, uiState.transactions)
+        val summary = remember(targetCard.id, uiState.transactions) {
+            computeCardFlowSummary(targetCard.id, uiState.transactions)
+        }
         CardActivitySheet(
             card = targetCard,
             summary = summary,

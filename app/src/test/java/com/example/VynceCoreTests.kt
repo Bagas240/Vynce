@@ -320,5 +320,12 @@ class VynceCoreTests {
             EmoneyIssuer.BCA_FLAZZ,
             EmoneyApduParser.guessIssuerFromHistorical("FLAZZ".toByteArray(), null, null)
         )
+        assertTrue(EmoneyApduParser.containsAscii(byteArrayOf(0x00, 0x46, 0x6C, 0x61, 0x7A, 0x7A, 0x01), "FLAZZ"))
+        assertFalse(EmoneyApduParser.containsAscii(byteArrayOf(0x00, 0x01), "FLAZZ"))
+        assertEquals(
+            "0123 4567 8901 2345",
+            EmoneyApduParser.extract16DigitAsciiOrBcd("HDR0123456789012345END".toByteArray())
+        )
+        assertEquals("0A:FF:10", EmoneyApduParser.formatHex(byteArrayOf(0x0A, 0xFF.toByte(), 0x10), ":"))
     }
 }

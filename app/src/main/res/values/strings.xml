@@ -1,19 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Vynce</string>
-    <string name="nav_home">Home</string>
-    <string name="nav_wallet">Wallet</string>
-    <string name="nav_debts">Debts</string>
-    <string name="nav_savings">Savings</string>
-    <string name="nav_analytics">Analytics</string>
-    <string name="nav_settings">Settings</string>
-    <string name="quick_add">Quick add</string>
-    <string name="total_net_worth">Total net worth</string>
-    <string name="your_balances">Your balances</string>
-    <string name="manage_wallet">Manage wallet</string>
-    <string name="recent_transactions">Recent transactions</string>
-    <string name="see_insights">See insights</string>
-    <string name="notifications">Notifications</string>
-    <string name="mark_all_read">Mark all read</string>
-    <string name="sign_out_vynce">Sign out of Vynce</string>
 </resources>

@@ -3,6 +3,8 @@ package com.example.data.export
 import com.example.model.DebtStatus
 import com.example.model.VyncePersistedState
 import java.io.ByteArrayOutputStream
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -230,7 +232,8 @@ object ExcelWorkbookExporter {
                 when (cell) {
                     is CellValue.Number -> {
                         val safeNum = if (cell.value.isFinite()) cell.value else 0.0
-                        append("""<c r="$ref" s="$styleIdx" t="n"><v>${String.format(Locale.US, "%.2f", safeNum)}</v></c>""")
+                        val formattedNum = decimalFormatter.get()?.format(safeNum) ?: "0.00"
+                        append("""<c r="$ref" s="$styleIdx" t="n"><v>$formattedNum</v></c>""")
                     }
                     is CellValue.Text -> {
                         val safeText = escapeXml(neutralizeFormula(cell.value))
@@ -267,6 +270,9 @@ object ExcelWorkbookExporter {
     }
 
     private fun colName(index: Int): String {
+        if (index in 0..25) {
+            return ('A' + index).toString()
+        }
         var n = index
         val sb = StringBuilder()
         while (n >= 0) {
@@ -274,6 +280,10 @@ object ExcelWorkbookExporter {
             n = (n / 26) - 1
         }
         return sb.reverse().toString()
+    }
+
+    private val decimalFormatter: ThreadLocal<DecimalFormat> = ThreadLocal.withInitial {
+        DecimalFormat("0.00", DecimalFormatSymbols(Locale.US))
     }
 
     private fun round2(value: Double): Double =

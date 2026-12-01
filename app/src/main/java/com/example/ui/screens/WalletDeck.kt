@@ -7,10 +7,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -48,11 +50,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.model.CardColorKey
@@ -67,12 +69,10 @@ import com.example.ui.components.vynceIcon
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 import com.example.ui.theme.containerAndContentColors
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 internal enum class WalletFilter(val id: String, val label: String) {
     ALL("all", "All"),
@@ -177,11 +177,13 @@ internal fun AppleWalletDeck(
     var draggingOffsetY by remember { mutableFloatStateOf(0f) }
 
     val horizontalSwipeOffset = remember { Animatable(0f) }
-    var swipeJob by remember { mutableStateOf<Job?>(null) }
+    var isSwipingHorizontal by remember { mutableStateOf(false) }
+    var dragSwipeX by remember { mutableFloatStateOf(0f) }
     var verticalPullDelta by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(frontCardId) {
-        swipeJob?.cancel()
+        isSwipingHorizontal = false
+        dragSwipeX = 0f
         horizontalSwipeOffset.snapTo(0f)
     }
 
@@ -266,12 +268,14 @@ internal fun AppleWalletDeck(
                         }
                     }
 
-                    val targetY = if (isFanned) {
-                        val visualSlotFromTop = visibleCards.lastIndex - idx
-                        (visualSlotFromTop * fannedStep.value).dp
-                    } else {
-                        val clampedDepth = min(idx, maxPeekDepth)
-                        ((maxPeekDepth - clampedDepth) * peekStep.value).dp
+                    val targetYPx = with(density) {
+                        if (isFanned) {
+                            val visualSlotFromTop = visibleCards.lastIndex - idx
+                            (visualSlotFromTop * fannedStep.value).dp.toPx()
+                        } else {
+                            val clampedDepth = min(idx, maxPeekDepth)
+                            ((maxPeekDepth - clampedDepth) * peekStep.value).dp.toPx()
+                        }
                     }
 
                     val targetScale = when {
@@ -287,15 +291,15 @@ internal fun AppleWalletDeck(
                         else -> (1f - idx * 0.06f).coerceAtLeast(0.78f)
                     }
 
-                    val animatedY by animateDpAsState(
-                        targetValue = targetY,
+                    val animatedYPx = animateFloatAsState(
+                        targetValue = targetYPx,
                         animationSpec = spring(
                             dampingRatio = 0.78f,
                             stiffness = Spring.StiffnessMediumLow
                         ),
                         label = "cardY_${card.id}"
                     )
-                    val animatedScale by animateFloatAsState(
+                    val animatedScale = animateFloatAsState(
                         targetValue = targetScale,
                         animationSpec = spring(
                             dampingRatio = 0.78f,
@@ -303,12 +307,12 @@ internal fun AppleWalletDeck(
                         ),
                         label = "cardScale_${card.id}"
                     )
-                    val animatedAlpha by animateFloatAsState(
+                    val animatedAlpha = animateFloatAsState(
                         targetValue = targetAlpha,
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                         label = "cardAlpha_${card.id}"
                     )
-                    val flipAngle by animateFloatAsState(
+                    val flipAngle = animateFloatAsState(
                         targetValue = if (isFront && isFrontFlipped) 180f else 0f,
                         animationSpec = spring(
                             dampingRatio = 0.78f,
@@ -317,7 +321,7 @@ internal fun AppleWalletDeck(
                         label = "cardFlip_${card.id}"
                     )
                     val showBackFace by remember(card.id) {
-                        derivedStateOf { flipAngle > 90f }
+                        derivedStateOf { flipAngle.value > 90f }
                     }
 
                     val zOrder = when {
@@ -325,34 +329,38 @@ internal fun AppleWalletDeck(
                         isFront -> 100f
                         else -> (100 - idx).toFloat()
                     }
-
-                    val frontSwipe = horizontalSwipeOffset.value
-                    val swipeX = if (isFront) frontSwipe else (-frontSwipe * (0.06f * idx.coerceAtMost(3)))
-                    val swipeTilt = if (isFront) {
-                        (frontSwipe / 32f).coerceIn(-10f, 10f)
-                    } else {
-                        (-frontSwipe / 90f).coerceIn(-3f, 3f)
-                    }
-                    val dragY = if (isDraggingThis) draggingOffsetY else 0f
-                    val dropOffsetPx = with(density) { ((1f - entranceProgress.value) * -28.dp.toPx()) }
-                    val entranceScale = 0.90f + 0.10f * entranceProgress.value
+                    val dropDistancePx = remember(density) { with(density) { 28.dp.toPx() } }
+                    val swipeThresholdPx = remember(density) { with(density) { 88.dp.toPx() } }
 
                     val cardModifier = Modifier
                         .fillMaxWidth()
                         .height(cardHeight)
-                        .offset {
-                            IntOffset(
-                                x = swipeX.roundToInt(),
-                                y = animatedY.roundToPx() + dragY.roundToInt() + dropOffsetPx.roundToInt()
-                            )
-                        }
                         .zIndex(zOrder)
                         .graphicsLayer {
-                            scaleX = animatedScale * entranceScale
-                            scaleY = animatedScale * entranceScale
-                            alpha = animatedAlpha * entranceProgress.value.coerceIn(0f, 1f)
+                            val frontSwipe = if (isFront && isSwipingHorizontal) {
+                                dragSwipeX
+                            } else if (!isFront && isSwipingHorizontal) {
+                                dragSwipeX
+                            } else {
+                                horizontalSwipeOffset.value
+                            }
+                            val swipeX = if (isFront) frontSwipe else (-frontSwipe * (0.06f * idx.coerceAtMost(3)))
+                            val dragY = if (isDraggingThis) draggingOffsetY else 0f
+                            val dropOffsetPx = (1f - entranceProgress.value) * -dropDistancePx
+                            val swipeTilt = if (isFront) {
+                                (frontSwipe / 32f).coerceIn(-10f, 10f)
+                            } else {
+                                (-frontSwipe / 90f).coerceIn(-3f, 3f)
+                            }
+                            val entranceScale = 0.90f + 0.10f * entranceProgress.value
+                            val s = animatedScale.value * entranceScale
+                            translationX = swipeX
+                            translationY = animatedYPx.value + dragY + dropOffsetPx
+                            scaleX = s
+                            scaleY = s
+                            alpha = animatedAlpha.value * entranceProgress.value.coerceIn(0f, 1f)
                             rotationZ = swipeTilt + entranceWobble.value
-                            rotationY = flipAngle
+                            rotationY = flipAngle.value
                             cameraDistance = 14f * density.density
                         }
                         .pointerInput(card.id, isFront, visibleCards.size) {
@@ -372,15 +380,31 @@ internal fun AppleWalletDeck(
                         }
                         .then(
                             if (isFront && visibleCards.size > 1) {
-                                Modifier.pointerInput(card.id, visibleCards.size) {
-                                    val thresholdPx = with(density) { 88.dp.toPx() }
-                                    detectHorizontalDragGestures(
-                                        onDragEnd = {
-                                            val currentX = horizontalSwipeOffset.value
-                                            swipeJob?.cancel()
-                                            swipeJob = scope.launch {
-                                                if (abs(currentX) > thresholdPx) {
-                                                    val exitTarget = if (currentX > 0) 420f else -420f
+                                Modifier.pointerInput(card.id, visibleCards.size, swipeThresholdPx) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        var overSlop = 0f
+                                        val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                                            change.consume()
+                                            overSlop = over
+                                        }
+                                        if (dragStart != null) {
+                                            dragSwipeX = horizontalSwipeOffset.value + overSlop
+                                            isSwipingHorizontal = true
+                                            val completed = horizontalDrag(dragStart.id) { change ->
+                                                val deltaX = change.positionChange().x
+                                                if (deltaX != 0f) {
+                                                    change.consume()
+                                                    dragSwipeX += deltaX
+                                                }
+                                            }
+                                            val finalX = dragSwipeX
+                                            scope.launch {
+                                                horizontalSwipeOffset.snapTo(finalX)
+                                                isSwipingHorizontal = false
+                                                dragSwipeX = 0f
+                                                if (completed && abs(finalX) > swipeThresholdPx) {
+                                                    val exitTarget = if (finalX > 0) 420f else -420f
                                                     horizontalSwipeOffset.animateTo(
                                                         exitTarget,
                                                         spring(stiffness = Spring.StiffnessMedium)
@@ -398,17 +422,6 @@ internal fun AppleWalletDeck(
                                                     )
                                                 }
                                             }
-                                        },
-                                        onDragCancel = {
-                                            swipeJob?.cancel()
-                                            swipeJob = scope.launch {
-                                                horizontalSwipeOffset.animateTo(0f, spring())
-                                            }
-                                        }
-                                    ) { _, dragAmount ->
-                                        swipeJob?.cancel()
-                                        swipeJob = scope.launch {
-                                            horizontalSwipeOffset.snapTo(horizontalSwipeOffset.value + dragAmount)
                                         }
                                     }
                                 }
@@ -450,9 +463,9 @@ internal fun AppleWalletDeck(
                         }
                         .testTag("wallet_stack_card_${card.id}")
 
-                    val gradientTop = lerp(bgColor, Color.White, 0.14f)
-                    val gradientBottom = lerp(bgColor, Color(0xFF0A2A4A), 0.06f)
                     val cardBrush = remember(bgColor) {
+                        val gradientTop = lerp(bgColor, Color.White, 0.14f)
+                        val gradientBottom = lerp(bgColor, Color(0xFF0A2A4A), 0.06f)
                         Brush.linearGradient(
                             colors = listOf(gradientTop, bgColor, gradientBottom)
                         )

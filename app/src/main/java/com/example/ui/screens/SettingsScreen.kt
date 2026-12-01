@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +63,7 @@ import com.example.model.ThemeMode
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
 import com.example.ui.VynceUiState
-import com.example.ui.components.GenZAvatarBadge
+import com.example.ui.components.VynceAvatarBadge
 import com.example.ui.components.VynceHeroCard
 import com.example.ui.components.VynceModalHeader
 import com.example.ui.components.VyncePrimaryButton
@@ -75,6 +77,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+
+private val THEME_MODE_OPTIONS = listOf(
+    ThemeMode.LIGHT to "Light",
+    ThemeMode.DARK to "Dark"
+)
 
 private enum class SettingsModalKind {
     PERSONAL,
@@ -178,24 +185,6 @@ fun SettingsScreen(
             }
         }
 
-        uiState.toastMessage?.let { msg ->
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
-                }
-            }
-        }
-
         item {
             VynceHeroCard(modifier = Modifier.vynceStaggeredReveal(0)) {
                 Row(
@@ -209,7 +198,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val heroAvatar = rememberProfileAvatar()
-                        GenZAvatarBadge(
+                        VynceAvatarBadge(
                             initials = uiState.profile.initials,
                             avatarBitmap = heroAvatar,
                             size = 52.dp,
@@ -224,15 +213,17 @@ fun SettingsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val subIdentity = buildString {
-                                if (uiState.profile.username.isNotBlank()) {
-                                    append("@${uiState.profile.username}")
-                                }
-                                if (uiState.profile.email.isNotBlank()) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append(uiState.profile.email)
-                                }
-                            }.ifEmpty { "Encrypted offline vault" }
+                            val subIdentity = remember(uiState.profile.username, uiState.profile.email) {
+                                buildString {
+                                    if (uiState.profile.username.isNotBlank()) {
+                                        append("@${uiState.profile.username}")
+                                    }
+                                    if (uiState.profile.email.isNotBlank()) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(uiState.profile.email)
+                                    }
+                                }.ifEmpty { "Encrypted offline vault" }
+                            }
                             Text(
                                 text = subIdentity,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -441,8 +432,12 @@ private fun AccountManagementSection(
     onOpenLinked: () -> Unit,
     onOpenCurrency: () -> Unit
 ) {
-    val bankCount = uiState.cards.count { it.type == WalletItemType.CARD }
-    val portfolioCount = uiState.cards.count { it.type == WalletItemType.ASSET }
+    val bankCount = remember(uiState.cards) {
+        uiState.cards.count { it.type == WalletItemType.CARD }
+    }
+    val portfolioCount = remember(uiState.cards) {
+        uiState.cards.count { it.type == WalletItemType.ASSET }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -651,7 +646,7 @@ private fun AppCustomizationSection(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf(ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark").forEach { (mode, label) ->
+                    THEME_MODE_OPTIONS.forEach { (mode, label) ->
                         val active = uiState.settings.theme == mode
                         Box(
                             modifier = Modifier
@@ -850,7 +845,9 @@ private fun PersonalDetailsSheet(
     var email by remember { mutableStateOf(uiState.profile.email) }
     var phone by remember { mutableStateOf(uiState.profile.phone) }
     var tax by remember { mutableStateOf(uiState.profile.taxResidency) }
-    val cleanedUsername = username.trim().trimStart('@').replace(" ", "")
+    val cleanedUsername = remember(username) {
+        username.trim().trimStart('@').replace(" ", "")
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -890,7 +887,7 @@ private fun PersonalDetailsSheet(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GenZAvatarBadge(
+                VynceAvatarBadge(
                     initials = uiState.profile.initials,
                     avatarBitmap = avatarBitmap,
                     size = 58.dp,
@@ -995,7 +992,6 @@ private fun LinkedAccountsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1023,34 +1019,40 @@ private fun LinkedAccountsSheet(
                         )
                     }
                 } else {
-                    cards.forEachIndexed { index, card ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                    ) {
+                        itemsIndexed(cards, key = { _, card -> card.id }) { index, card ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = card.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${card.category} · ${card.number}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Text(
-                                    text = card.title,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${card.category} · ${card.number}",
+                                    text = "Connected",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = VynceTheme.colors.success
                                 )
                             }
-                            Text(
-                                text = "Connected",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = VynceTheme.colors.success
-                            )
-                        }
-                        if (index < cards.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            if (index < cards.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
                         }
                     }
                 }

@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +66,7 @@ import com.example.ui.components.VynceModalHeader
 import com.example.ui.components.VyncePrimaryButton
 import com.example.ui.components.VynceSurfaceCard
 import com.example.ui.components.VynceSwitch
+import com.example.ui.components.fractionalWidth
 import com.example.ui.components.iosPressScale
 import com.example.ui.components.vynceCardWobbleReveal
 import com.example.ui.components.vynceIcon
@@ -81,6 +85,18 @@ private val POT_ICON_OPTIONS = listOf(
     "laptop_mac" to "Tech",
     "school" to "Education",
     "directions_car" to "Vehicle"
+)
+
+private val POT_ACCENT_COLORS = listOf(
+    CardColorKey.CARD_FOREST,
+    CardColorKey.CARD_MINT,
+    CardColorKey.CARD_PLUM
+)
+
+private val IDR_TOP_UP_PRESETS = listOf(
+    "50.000" to "+Rp50rb",
+    "100.000" to "+Rp100rb",
+    "500.000" to "+Rp500rb"
 )
 
 @Composable
@@ -105,7 +121,7 @@ fun SavingsScreen(
         Triple(totalSaved, totalGoal, pct)
     }
 
-    val animatedTotalSaved by animateFloatAsState(
+    val animatedTotalSavedState = animateFloatAsState(
         targetValue = summary.first.toFloat(),
         animationSpec = spring(
             dampingRatio = 0.78f,
@@ -147,13 +163,9 @@ fun SavingsScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = uiState.formatMoney(animatedTotalSaved.toDouble()),
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = VynceTheme.colors.onHeroContainer,
-                        modifier = Modifier.testTag("savings_total_saved")
+                    AnimatedTotalSavedText(
+                        animatedTotalSavedState = animatedTotalSavedState,
+                        uiState = uiState
                     )
                     Text(
                         text = if (uiState.savingsPots.isEmpty()) {
@@ -353,7 +365,7 @@ private fun SavingPotCard(
 ) {
     val pct = min(100, ((pot.saved / pot.goal.coerceAtLeast(1.0)) * 100.0).roundToInt())
     val isLowPct = pct < 30
-    val animatedSaved by animateFloatAsState(
+    val animatedSavedState = animateFloatAsState(
         targetValue = pot.saved.toFloat(),
         animationSpec = spring(
             dampingRatio = 0.78f,
@@ -361,7 +373,7 @@ private fun SavingPotCard(
         ),
         label = "potSaved_${pot.id}"
     )
-    val animatedFraction by animateFloatAsState(
+    val animatedFractionState = animateFloatAsState(
         targetValue = (pct / 100f).coerceIn(0f, 1f),
         animationSpec = spring(
             dampingRatio = 0.72f,
@@ -385,9 +397,7 @@ private fun SavingPotCard(
     }
 
     VynceSurfaceCard(
-        modifier = modifier
-            .vynceStaggeredReveal(1)
-            .testTag("saving_pot_card_${pot.id}"),
+        modifier = modifier.testTag("saving_pot_card_${pot.id}"),
         containerColor = VynceTheme.colors.surfaceContainerLowest,
         cornerRadius = 20
     ) {
@@ -460,7 +470,7 @@ private fun SavingPotCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(animatedFraction)
+                        .fractionalWidth(animatedFractionState)
                         .fillMaxHeight()
                         .clip(CircleShape)
                         .background(barColor)
@@ -472,20 +482,11 @@ private fun SavingPotCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface)) {
-                            append(uiState.formatMoney(animatedSaved.toDouble()))
-                        }
-                        append(" ")
-                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
-                            append("/ ${uiState.formatMoney(pot.goal)}")
-                        }
-                    },
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                AnimatedPotBalanceText(
+                    animatedSavedState = animatedSavedState,
+                    goal = pot.goal,
+                    uiState = uiState,
+                    modifier = Modifier.weight(1f)
                 )
 
                 val topUpInteraction = remember { MutableInteractionSource() }
@@ -524,18 +525,16 @@ private fun TopUpPotSheet(
     onDismiss: () -> Unit,
     onAddFunds: (Double) -> Unit
 ) {
-    val presets = if (primaryCurrency == CurrencyCode.IDR) {
-        listOf(
-            "50.000" to "+Rp50rb",
-            "100.000" to "+Rp100rb",
-            "500.000" to "+Rp500rb"
-        )
-    } else {
-        listOf(
-            "50" to "+${primaryCurrency.symbol}50",
-            "100" to "+${primaryCurrency.symbol}100",
-            "250" to "+${primaryCurrency.symbol}250"
-        )
+    val presets = remember(primaryCurrency) {
+        if (primaryCurrency == CurrencyCode.IDR) {
+            IDR_TOP_UP_PRESETS
+        } else {
+            listOf(
+                "50" to "+${primaryCurrency.symbol}50",
+                "100" to "+${primaryCurrency.symbol}100",
+                "250" to "+${primaryCurrency.symbol}250"
+            )
+        }
     }
     var amountText by remember(pot.id, primaryCurrency) {
         mutableStateOf(if (primaryCurrency == CurrencyCode.IDR) "100.000" else "100")
@@ -610,7 +609,9 @@ private fun TopUpPotSheet(
                     .testTag("topup_amount_input")
             )
 
-            val parsedAmount = parseMoneyInput(amountText, primaryCurrency)
+            val parsedAmount = remember(amountText, primaryCurrency) {
+                parseMoneyInput(amountText, primaryCurrency)
+            }
             VyncePrimaryButton(
                 text = "Add funds",
                 enabled = parsedAmount != null && parsedAmount > 0.0,
@@ -744,11 +745,7 @@ private fun NewPotSheet(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            CardColorKey.CARD_FOREST,
-                            CardColorKey.CARD_MINT,
-                            CardColorKey.CARD_PLUM
-                        ).forEach { col ->
+                        POT_ACCENT_COLORS.forEach { col ->
                             val (bg, _) = col.containerAndContentColors()
                             val active = selectedColor == col
                             Box(
@@ -769,7 +766,9 @@ private fun NewPotSheet(
                 }
             }
 
-            val parsedGoal = parseMoneyInput(goal, primaryCurrency)
+            val parsedGoal = remember(goal, primaryCurrency) {
+                parseMoneyInput(goal, primaryCurrency)
+            }
             val minGoal = if (primaryCurrency == CurrencyCode.IDR) 10000.0 else 10.0
             VyncePrimaryButton(
                 text = "Create saving pot",
@@ -804,7 +803,6 @@ private fun AutoSaveSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -819,41 +817,91 @@ private fun AutoSaveSheet(
                 containerColor = VynceTheme.colors.surfaceContainerLowest,
                 cornerRadius = 16
             ) {
-                pots.forEachIndexed { index, pot ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = pot.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${uiState.formatMoney(pot.autoSaveMonthly)}/month on the 1st",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                ) {
+                    itemsIndexed(pots, key = { _, pot -> pot.id }) { index, pot ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = pot.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${uiState.formatMoney(pot.autoSaveMonthly)}/month on the 1st",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            VynceSwitch(
+                                checked = pot.autoSaveEnabled,
+                                onCheckedChange = { checked -> onToggle(pot, checked) },
+                                modifier = Modifier.testTag("autosave_switch_${pot.id}")
                             )
                         }
-                        VynceSwitch(
-                            checked = pot.autoSaveEnabled,
-                            onCheckedChange = { checked -> onToggle(pot, checked) },
-                            modifier = Modifier.testTag("autosave_switch_${pot.id}")
-                        )
-                    }
-                    if (index < pots.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (index < pots.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AnimatedTotalSavedText(
+    animatedTotalSavedState: State<Float>,
+    uiState: VynceUiState
+) {
+    Text(
+        text = uiState.formatMoney(animatedTotalSavedState.value.toDouble()),
+        style = MaterialTheme.typography.displayLarge.copy(
+            fontFeatureSettings = "tnum"
+        ),
+        color = VynceTheme.colors.onHeroContainer,
+        modifier = Modifier.testTag("savings_total_saved")
+    )
+}
+
+@Composable
+private fun AnimatedPotBalanceText(
+    animatedSavedState: State<Float>,
+    goal: Double,
+    uiState: VynceUiState,
+    modifier: Modifier = Modifier
+) {
+    val surfaceColor = MaterialTheme.colorScheme.onSurface
+    val variantColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val goalFormatted = remember(goal, uiState.settings.primaryCurrency, uiState.settings.privacyMode) {
+        uiState.formatMoney(goal)
+    }
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = surfaceColor)) {
+                append(uiState.formatMoney(animatedSavedState.value.toDouble()))
+            }
+            append(" ")
+            withStyle(SpanStyle(color = variantColor)) {
+                append("/ $goalFormatted")
+            }
+        },
+        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+        modifier = modifier,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
 }

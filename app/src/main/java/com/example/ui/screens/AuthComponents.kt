@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,18 +56,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.components.GenZAvatarBadge
-import com.example.ui.components.GenZMint
-import com.example.ui.components.GenZSky
+import com.example.ui.components.VynceAvatarBadge
+import com.example.ui.components.VynceMint
+import com.example.ui.components.VynceSky
 import com.example.ui.components.iosPressScale
 import com.example.ui.components.vynceIcon
 import com.example.ui.theme.VynceTheme
-import kotlin.math.roundToInt
 
 private val WHITESPACE_REGEX = Regex("\\s+")
+private val KEYPAD_ROWS = listOf(
+    listOf("1", "2", "3"),
+    listOf("4", "5", "6"),
+    listOf("7", "8", "9"),
+    listOf("clear", "0", "backspace")
+)
 
 internal fun computeInitials(rawName: String): String? {
     val parts = rawName.trim().split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
@@ -96,7 +99,7 @@ internal fun ModernAuthInput(
 ) {
     var focused by remember { mutableStateOf(false) }
 
-    val focusScale by animateFloatAsState(
+    val focusScale = animateFloatAsState(
         targetValue = if (focused) 1.012f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "authInputScale"
@@ -104,7 +107,7 @@ internal fun ModernAuthInput(
     val borderColor by animateColorAsState(
         targetValue = when {
             focused -> MaterialTheme.colorScheme.primary
-            isValid -> GenZMint.copy(alpha = 0.85f)
+            isValid -> VynceMint.copy(alpha = 0.85f)
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
         },
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
@@ -129,8 +132,9 @@ internal fun ModernAuthInput(
 
     Column(
         modifier = Modifier.graphicsLayer {
-            scaleX = focusScale
-            scaleY = focusScale
+            val s = focusScale.value
+            scaleX = s
+            scaleY = s
         },
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
@@ -411,7 +415,7 @@ internal fun PinEntryScaffold(
     title: String,
     subtitle: String,
     pinLength: Int,
-    shakeOffsetPx: Float,
+    shakeOffsetPx: () -> Float,
     errorText: String?,
     actionLabel: String,
     actionEnabled: Boolean,
@@ -443,18 +447,18 @@ internal fun PinEntryScaffold(
             }
 
             if (!profileCardName.isNullOrBlank() || !profileCardHandle.isNullOrBlank()) {
+                val profileBorderBrush = remember {
+                    Brush.horizontalGradient(
+                        listOf(
+                            VynceMint.copy(alpha = 0.55f),
+                            VynceSky.copy(alpha = 0.55f)
+                        )
+                    )
+                }
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = VynceTheme.colors.surfaceContainerLowest.copy(alpha = 0.88f),
-                    border = BorderStroke(
-                        1.dp,
-                        Brush.horizontalGradient(
-                            listOf(
-                                GenZMint.copy(alpha = 0.55f),
-                                GenZSky.copy(alpha = 0.55f)
-                            )
-                        )
-                    ),
+                    border = BorderStroke(1.dp, profileBorderBrush),
                     shadowElevation = 2.dp
                 ) {
                     Row(
@@ -462,7 +466,7 @@ internal fun PinEntryScaffold(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        GenZAvatarBadge(
+                        VynceAvatarBadge(
                             initials = avatarInitials,
                             avatarBitmap = avatarBitmap,
                             size = 46.dp,
@@ -545,11 +549,11 @@ internal fun PinEntryScaffold(
                 color = VynceTheme.colors.surfaceContainerLowest.copy(alpha = 0.90f),
                 border = BorderStroke(
                     1.2.dp,
-                    if (pinLength >= 4) GenZMint.copy(alpha = 0.7f)
+                    if (pinLength >= 4) VynceMint.copy(alpha = 0.7f)
                     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                 ),
                 shadowElevation = 2.dp,
-                modifier = Modifier.offset { IntOffset(shakeOffsetPx.roundToInt(), 0) }
+                modifier = Modifier.graphicsLayer { translationX = shakeOffsetPx() }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
@@ -558,7 +562,7 @@ internal fun PinEntryScaffold(
                 ) {
                     repeat(6) { idx ->
                         val filled = idx < pinLength
-                        val dotScale by animateFloatAsState(
+                        val dotScale = animateFloatAsState(
                             targetValue = if (filled) 1.25f else 0.85f,
                             animationSpec = spring(
                                 dampingRatio = 0.50f,
@@ -576,8 +580,9 @@ internal fun PinEntryScaffold(
                             modifier = Modifier
                                 .size(12.dp)
                                 .graphicsLayer {
-                                    scaleX = dotScale
-                                    scaleY = dotScale
+                                    val s = dotScale.value
+                                    scaleX = s
+                                    scaleY = s
                                 }
                                 .clip(CircleShape)
                                 .background(dotColor)
@@ -613,13 +618,7 @@ internal fun PinEntryScaffold(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
         ) {
-            val rows = listOf(
-                listOf("1", "2", "3"),
-                listOf("4", "5", "6"),
-                listOf("7", "8", "9"),
-                listOf("clear", "0", "backspace")
-            )
-            rows.forEach { rowKeys ->
+            KEYPAD_ROWS.forEach { rowKeys ->
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                     verticalAlignment = Alignment.CenterVertically

@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.VynceTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun Modifier.iosPressScale(
@@ -62,7 +65,7 @@ fun Modifier.iosPressScale(
     pressedScale: Float = 0.96f
 ): Modifier {
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
         animationSpec = spring(
             dampingRatio = 0.65f,
@@ -71,8 +74,57 @@ fun Modifier.iosPressScale(
         label = "iosPressScale"
     )
     return this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+        val s = scale.value
+        scaleX = s
+        scaleY = s
+    }
+}
+
+/**
+ * Animates width fraction during the layout pass only so parent composables
+ * do not recompose on every animation frame.
+ */
+fun Modifier.fractionalWidth(
+    fractionState: State<Float>,
+    minFraction: Float = 0f
+): Modifier = this.layout { measurable, constraints ->
+    if (!constraints.hasBoundedWidth) {
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    } else {
+        val fraction = fractionState.value.coerceIn(minFraction, 1f)
+        val targetWidth = (constraints.maxWidth * fraction).roundToInt()
+            .coerceIn(constraints.minWidth, constraints.maxWidth)
+        val placeable = measurable.measure(
+            constraints.copy(minWidth = targetWidth, maxWidth = targetWidth)
+        )
+        layout(placeable.width, placeable.height) {
+            placeable.placeRelative(0, 0)
+        }
+    }
+}
+
+/**
+ * Animates height fraction during the layout pass only so parent composables
+ * do not recompose on every animation frame.
+ */
+fun Modifier.fractionalHeight(
+    fractionState: State<Float>,
+    minFraction: Float = 0f
+): Modifier = this.layout { measurable, constraints ->
+    if (!constraints.hasBoundedHeight) {
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    } else {
+        val fraction = fractionState.value.coerceIn(minFraction, 1f)
+        val targetHeight = (constraints.maxHeight * fraction).roundToInt()
+            .coerceIn(constraints.minHeight, constraints.maxHeight)
+        val placeable = measurable.measure(
+            constraints.copy(minHeight = targetHeight, maxHeight = targetHeight)
+        )
+        layout(placeable.width, placeable.height) {
+            placeable.placeRelative(0, 0)
+        }
     }
 }
 
@@ -238,7 +290,7 @@ fun VyncePillTabRow(
     ) {
         val segmentWidth = maxWidth / count
         val targetXPx = if (count > 0) (innerWidthPx.toFloat() / count) * selectedIndex else 0f
-        val animatedXPx by animateFloatAsState(
+        val animatedXPx = animateFloatAsState(
             targetValue = targetXPx,
             animationSpec = spring(
                 dampingRatio = 0.78f,
@@ -249,7 +301,7 @@ fun VyncePillTabRow(
 
         Box(
             modifier = Modifier
-                .graphicsLayer { translationX = animatedXPx }
+                .graphicsLayer { translationX = animatedXPx.value }
                 .width(segmentWidth)
                 .height(36.dp)
                 .clip(CircleShape)

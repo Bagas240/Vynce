@@ -64,13 +64,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.rememberProfileAvatar
+import kotlinx.coroutines.flow.StateFlow
 import com.example.model.PageId
 import com.example.model.StreakTier
 import com.example.model.ThemeMode
 import com.example.model.TransactionKind
 import com.example.ui.VynceUiState
 import com.example.ui.theme.StreakBlack
+import com.example.ui.theme.StreakNovaBadgeBg
 import com.example.ui.theme.StreakPurple
 import com.example.ui.theme.StreakRed
 import com.example.ui.theme.StreakWhite
@@ -110,6 +113,7 @@ fun streakFlameColor(tier: StreakTier): Color = when (tier) {
 @Composable
 fun AppShell(
     uiState: VynceUiState,
+    toastMessageFlow: StateFlow<String?>,
     widthSizeClass: WindowWidthSizeClass,
     onSelectPage: (PageId) -> Unit,
     onOpenQuickAdd: (TransactionKind) -> Unit,
@@ -211,28 +215,40 @@ fun AppShell(
             }
         }
 
-        AnimatedVisibility(
-            visible = uiState.toastMessage != null,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+        GlobalToastOverlay(
+            toastMessageFlow = toastMessageFlow,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(top = 64.dp, start = 20.dp, end = 20.dp)
+        )
+    }
+}
+
+@Composable
+private fun GlobalToastOverlay(
+    toastMessageFlow: StateFlow<String?>,
+    modifier: Modifier = Modifier
+) {
+    val toastMessage by toastMessageFlow.collectAsStateWithLifecycle()
+    AnimatedVisibility(
+        visible = toastMessage != null,
+        enter = slideInVertically { -it } + fadeIn(),
+        exit = slideOutVertically { -it } + fadeOut(),
+        modifier = modifier
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            shadowElevation = 4.dp,
+            modifier = Modifier.testTag("global_toast_pill")
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                shadowElevation = 4.dp,
-                modifier = Modifier.testTag("global_toast_pill")
-            ) {
-                Text(
-                    text = uiState.toastMessage.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            }
+            Text(
+                text = toastMessage.orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
         }
     }
 }
@@ -291,7 +307,7 @@ private fun CompactTopHeader(
         ) {
             val profileInteraction = remember { MutableInteractionSource() }
             val avatarBitmap = rememberProfileAvatar()
-            GenZAvatarBadge(
+            VynceAvatarBadge(
                 initials = uiState.profile.initials,
                 avatarBitmap = avatarBitmap,
                 size = 44.dp,
@@ -385,7 +401,7 @@ fun StreakFlameBadge(
             .testTag("header_streak_badge"),
         shape = CircleShape,
         color = when {
-            isWhiteFlame -> Color(0xFF0C3659)
+            isWhiteFlame -> StreakNovaBadgeBg
             else -> VynceTheme.colors.surfaceContainerLowest
         },
         border = BorderStroke(
@@ -467,7 +483,7 @@ private fun FloatingBottomNavBar(
             val slotWidth = maxWidth / 5f
             val showIndicator = activeSlotIndex >= 0
             val targetXPx = if (showIndicator) (rowWidthPx.toFloat() / 5f) * activeSlotIndex else 0f
-            val indicatorXPx by animateFloatAsState(
+            val indicatorXPx = animateFloatAsState(
                 targetValue = targetXPx,
                 animationSpec = spring(
                     dampingRatio = 0.74f,
@@ -475,18 +491,18 @@ private fun FloatingBottomNavBar(
                 ),
                 label = "navPillX"
             )
-            val indicatorAlpha by animateFloatAsState(
+            val indicatorAlpha = animateFloatAsState(
                 targetValue = if (showIndicator) 1f else 0f,
                 animationSpec = spring(stiffness = Spring.StiffnessMedium),
                 label = "navPillAlpha"
             )
 
-            // Smooth GPU-accelerated iOS sliding active pill behind the selected tab
+            // Smooth GPU-accelerated sliding active pill behind the selected tab
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = indicatorXPx
-                        alpha = indicatorAlpha
+                        translationX = indicatorXPx.value
+                        alpha = indicatorAlpha.value
                     }
                     .width(slotWidth)
                     .height(48.dp)
@@ -560,7 +576,7 @@ private fun BottomNavItem(
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "navItemColor"
     )
-    val iconScale by animateFloatAsState(
+    val iconScale = animateFloatAsState(
         targetValue = if (selected) 1.12f else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
         label = "navIconScale"
@@ -601,8 +617,9 @@ private fun BottomNavItem(
             modifier = Modifier
                 .size(19.dp)
                 .graphicsLayer {
-                    scaleX = iconScale
-                    scaleY = iconScale
+                    val s = iconScale.value
+                    scaleX = s
+                    scaleY = s
                     rotationZ = iconKickTilt.value
                 }
         )
@@ -739,7 +756,7 @@ private fun ExpandedNavigationSidebar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val sidebarAvatar = rememberProfileAvatar()
-                    GenZAvatarBadge(
+                    VynceAvatarBadge(
                         initials = uiState.profile.initials,
                         avatarBitmap = sidebarAvatar,
                         size = 38.dp,

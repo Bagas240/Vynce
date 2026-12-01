@@ -44,17 +44,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.SpendingCategory
+import com.example.model.TransactionItem
 import com.example.model.TransactionKind
 import com.example.ui.VynceUiState
 import com.example.ui.components.VyncePillTabRow
 import com.example.ui.components.VynceSurfaceCard
+import com.example.ui.components.fractionalHeight
+import com.example.ui.components.fractionalWidth
 import com.example.ui.components.iosPressScale
 import com.example.ui.components.vynceIcon
 import com.example.ui.components.vynceStaggeredReveal
 import com.example.ui.theme.VynceTheme
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
+
+private data class AnalyticsComputedData(
+    val expenseCount: Int,
+    val totalSpent: Double,
+    val totalInflow: Double,
+    val netSaved: Double,
+    val saveRatePct: Int,
+    val bars: List<BarPoint>,
+    val categoryRows: List<Triple<CategorySpec, Double, Int>>
+)
 
 private enum class AnalyticsViewKey(val id: String, val label: String) {
     RECENT("recent", "Recent"),
@@ -106,56 +118,76 @@ fun AnalyticsScreen(
         }
     }
 
-    val expenseTxs = remember(scopedTransactions) {
-        scopedTransactions.filter { it.kind == TransactionKind.EXPENSE }
-    }
-    val incomeTxs = remember(scopedTransactions) {
-        scopedTransactions.filter { it.kind == TransactionKind.INCOME }
-    }
+    val computed = remember(scopedTransactions) {
+        val recentExpenses = ArrayList<TransactionItem>(6)
+        val byCat = mutableMapOf<SpendingCategory, Double>()
+        var expenseCount = 0
+        var totalSpent = 0.0
+        var totalInflow = 0.0
 
-    val totalSpent = remember(expenseTxs) { expenseTxs.sumOf { it.amount } }
-    val totalInflow = remember(incomeTxs) { incomeTxs.sumOf { it.amount } }
-    val netSaved = max(0.0, totalInflow - totalSpent)
-    val saveRatePct = if (totalInflow > 0.0) {
-        ((netSaved / totalInflow) * 100.0).roundToInt().coerceIn(0, 100)
-    } else 0
+        for (tx in scopedTransactions) {
+            when (tx.kind) {
+                TransactionKind.EXPENSE -> {
+                    expenseCount++
+                    totalSpent += tx.amount
+                    byCat[tx.category] = (byCat[tx.category] ?: 0.0) + tx.amount
+                    if (recentExpenses.size < 6) {
+                        recentExpenses.add(tx)
+                    }
+                }
+                TransactionKind.INCOME -> {
+                    totalInflow += tx.amount
+                }
+                TransactionKind.TRANSFER -> Unit
+            }
+        }
 
-    val bars = remember(expenseTxs) {
-        val slice = expenseTxs.take(6).reversed()
-        if (slice.isEmpty()) {
+        val netSaved = max(0.0, totalInflow - totalSpent)
+        val saveRatePct = if (totalInflow > 0.0) {
+            ((netSaved / totalInflow) * 100.0).roundToInt().coerceIn(0, 100)
+        } else 0
+
+        val bars = if (recentExpenses.isEmpty()) {
             emptyList()
         } else {
+            val slice = recentExpenses.asReversed()
             val peak = slice.maxOf { it.amount }.coerceAtLeast(1.0)
             slice.map { tx ->
-                val shortLabel = tx.title.trim().take(6).ifEmpty { "Entry" }
                 BarPoint(
-                    label = shortLabel,
+                    label = tx.title.trim().take(6).ifEmpty { "Entry" },
                     amount = tx.amount,
                     pct = ((tx.amount / peak) * 100.0).roundToInt().coerceIn(14, 100)
                 )
             }
         }
-    }
 
-    val activeBarIndex = if (bars.isEmpty()) 0 else (selectedBarByMode[viewMode] ?: bars.lastIndex).coerceIn(0, bars.lastIndex)
-    val highlightedAmount = bars.getOrNull(activeBarIndex)?.amount ?: 0.0
-
-    val categoryRows = remember(expenseTxs) {
-        val byCat = mutableMapOf<SpendingCategory, Double>()
-        expenseTxs.forEach { tx ->
-            byCat[tx.category] = (byCat[tx.category] ?: 0.0) + tx.amount
-        }
         val active = CATEGORY_SPECS
-            .map { spec -> spec to (byCat[spec.category] ?: 0.0) }
-            .filter { it.second > 0.0 }
+            .mapNotNull { spec ->
+                val catAmount = byCat[spec.category] ?: 0.0
+                if (catAmount > 0.0) spec to catAmount else null
+            }
             .sortedByDescending { it.second }
         val sumAmount = active.sumOf { it.second }.takeIf { it > 0.0 } ?: 1.0
-        active.map { (spec, amount) ->
+        val categoryRows = active.map { (spec, amount) ->
             val pct = max(4, ((amount / sumAmount) * 100.0).roundToInt())
             Triple(spec, amount, pct)
         }
+
+        AnalyticsComputedData(
+            expenseCount = expenseCount,
+            totalSpent = totalSpent,
+            totalInflow = totalInflow,
+            netSaved = netSaved,
+            saveRatePct = saveRatePct,
+            bars = bars,
+            categoryRows = categoryRows
+        )
     }
 
+    val bars = computed.bars
+    val categoryRows = computed.categoryRows
+    val activeBarIndex = if (bars.isEmpty()) 0 else (selectedBarByMode[viewMode] ?: bars.lastIndex).coerceIn(0, bars.lastIndex)
+    val highlightedAmount = bars.getOrNull(activeBarIndex)?.amount ?: 0.0
     val topCategory = categoryRows.firstOrNull()
 
     LazyColumn(
@@ -212,7 +244,7 @@ fun AnalyticsScreen(
                                 color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
-                                    text = "${expenseTxs.size} exp",
+                                    text = "${computed.expenseCount} exp",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFeatureSettings = "tnum"
                                     ),
@@ -222,7 +254,7 @@ fun AnalyticsScreen(
                             }
                         }
                         Text(
-                            text = uiState.formatMoney(totalSpent),
+                            text = uiState.formatMoney(computed.totalSpent),
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontFeatureSettings = "tnum"
                             ),
@@ -232,7 +264,7 @@ fun AnalyticsScreen(
                             modifier = Modifier.testTag("analytics_total_spent")
                         )
                         Text(
-                            text = if (expenseTxs.isEmpty()) "No expenses yet" else "Across ${categoryRows.size} categories",
+                            text = if (computed.expenseCount == 0) "No expenses yet" else "Across ${categoryRows.size} categories",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFeatureSettings = "tnum"
                             ),
@@ -266,7 +298,7 @@ fun AnalyticsScreen(
                                 contentColor = VynceTheme.colors.onAccent
                             ) {
                                 Text(
-                                    text = "$saveRatePct%",
+                                    text = "${computed.saveRatePct}%",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFeatureSettings = "tnum"
                                     ),
@@ -275,7 +307,7 @@ fun AnalyticsScreen(
                             }
                         }
                         Text(
-                            text = uiState.formatMoney(netSaved),
+                            text = uiState.formatMoney(computed.netSaved),
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontFeatureSettings = "tnum"
                             ),
@@ -285,7 +317,7 @@ fun AnalyticsScreen(
                             modifier = Modifier.testTag("analytics_net_saved")
                         )
                         Text(
-                            text = "${uiState.formatMoney(totalInflow)} inflow",
+                            text = "${uiState.formatMoney(computed.totalInflow)} inflow",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFeatureSettings = "tnum"
                             ),
@@ -387,10 +419,10 @@ fun AnalyticsScreen(
                                     "Add a wallet and log income or expense entries to see real-time category trends."
                                 }
                                 topCategory != null -> {
-                                    "Top spend is ${topCategory.first.category.displayName} (${uiState.formatMoney(topCategory.second)}, ${topCategory.third}% of expenses) with a $saveRatePct% savings rate."
+                                    "Top spend is ${topCategory.first.category.displayName} (${uiState.formatMoney(topCategory.second)}, ${topCategory.third}% of expenses) with a ${computed.saveRatePct}% savings rate."
                                 }
                                 else -> {
-                                    "You have ${uiState.formatMoney(totalInflow)} recorded inflow with no expenses logged yet."
+                                    "You have ${uiState.formatMoney(computed.totalInflow)} recorded inflow with no expenses logged yet."
                                 }
                             },
                             style = MaterialTheme.typography.bodyMedium,
@@ -468,7 +500,7 @@ private fun SpendingCadenceCard(
                     bars.forEachIndexed { idx, bar ->
                         val isActive = idx == activeBarIndex
                         val barInteraction = remember { MutableInteractionSource() }
-                        val fraction by animateFloatAsState(
+                        val fractionState = animateFloatAsState(
                             targetValue = (bar.pct / 100f).coerceIn(0.12f, 1f),
                             animationSpec = spring(
                                 dampingRatio = 0.74f,
@@ -498,7 +530,7 @@ private fun SpendingCadenceCard(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .fillMaxHeight(fraction)
+                                        .fractionalHeight(fractionState, minFraction = 0.12f)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(
                                             if (isActive) VynceTheme.colors.accent
@@ -579,7 +611,7 @@ private fun CategoriesBreakdownCard(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     categoryRows.forEach { (spec, amount, pct) ->
-                        val animatedCatPct by animateFloatAsState(
+                        val animatedCatPctState = animateFloatAsState(
                             targetValue = (pct / 100f).coerceIn(0.04f, 1f),
                             animationSpec = spring(
                                 dampingRatio = 0.76f,
@@ -629,7 +661,7 @@ private fun CategoriesBreakdownCard(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(animatedCatPct)
+                                        .fractionalWidth(animatedCatPctState, minFraction = 0.04f)
                                         .fillMaxHeight()
                                         .clip(CircleShape)
                                         .background(spec.barColor())

@@ -3,11 +3,7 @@ package com.example.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -23,14 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,36 +44,44 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.VynceTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-val GenZMint = Color(0xFF2FE8B8)
-val GenZSky = Color(0xFF5EB4FF)
-val GenZIndigo = Color(0xFF0C3659)
+val VynceMint = Color(0xFF2FE8B8)
+val VynceSky = Color(0xFF5EB4FF)
 
-/**
- * Clean Gen-Z duotone ambient backdrop with calm radial color washes.
- */
+// Ambient duotone backdrop; animation pauses outside RESUMED lifecycle state.
 @Composable
 fun MotionGraphicBackdrop(
     modifier: Modifier = Modifier,
     isDark: Boolean = VynceTheme.colors.isDark,
     intense: Boolean = false
 ) {
-    val infinite = rememberInfiniteTransition(label = "duotoneBackdrop")
-    val drift by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "duotoneDrift"
-    )
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val drift = remember { Animatable(0f) }
+
+    LaunchedEffect(lifecycleOwner) {
+        val twoPi = (2.0 * PI).toFloat()
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val remainingFraction = ((twoPi - drift.value) / twoPi).coerceIn(0f, 1f)
+                val durationMs = (14_000f * remainingFraction).roundToInt().coerceAtLeast(1)
+                drift.animateTo(
+                    targetValue = twoPi,
+                    animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+                )
+                drift.snapTo(0f)
+            }
+        }
+    }
 
     val bgBrush = if (intense) {
         remember {
@@ -96,17 +97,17 @@ fun MotionGraphicBackdrop(
         VynceTheme.backgroundBrush
     }
 
-    val skyAlpha = if (intense) 0.24f else if (isDark) 0.14f else 0.14f
+    val skyAlpha = if (intense) 0.24f else 0.14f
     val mintAlpha = if (intense) 0.18f else if (isDark) 0.10f else 0.11f
 
     val skyBlobBrush = remember(skyAlpha) {
         Brush.radialGradient(
-            colors = listOf(GenZSky.copy(alpha = skyAlpha), Color.Transparent)
+            colors = listOf(VynceSky.copy(alpha = skyAlpha), Color.Transparent)
         )
     }
     val mintBlobBrush = remember(mintAlpha) {
         Brush.radialGradient(
-            colors = listOf(GenZMint.copy(alpha = mintAlpha), Color.Transparent)
+            colors = listOf(VynceMint.copy(alpha = mintAlpha), Color.Transparent)
         )
     }
 
@@ -120,8 +121,9 @@ fun MotionGraphicBackdrop(
                 .align(Alignment.TopEnd)
                 .size(340.dp)
                 .graphicsLayer {
-                    translationX = size.width * 0.22f + size.width * 0.08f * cos(drift)
-                    translationY = -size.height * 0.14f + size.height * 0.06f * sin(drift)
+                    val phase = drift.value
+                    translationX = size.width * 0.22f + size.width * 0.08f * cos(phase)
+                    translationY = -size.height * 0.14f + size.height * 0.06f * sin(phase)
                 }
                 .background(skyBlobBrush)
         )
@@ -130,17 +132,16 @@ fun MotionGraphicBackdrop(
                 .align(Alignment.BottomStart)
                 .size(320.dp)
                 .graphicsLayer {
-                    translationX = -size.width * 0.22f + size.width * 0.08f * sin(drift * 0.8f)
-                    translationY = size.height * 0.16f + size.height * 0.06f * cos(drift * 0.8f)
+                    val phase = drift.value * 0.8f
+                    translationX = -size.width * 0.22f + size.width * 0.08f * sin(phase)
+                    translationY = size.height * 0.16f + size.height * 0.06f * cos(phase)
                 }
                 .background(mintBlobBrush)
         )
     }
 }
 
-/**
- * Fluid motion-graphic Vynce logo reveal using Compose Animation and PathMeasure stroke drawing.
- */
+// Animated emblem drawn via PathMeasure stroke reveal.
 @Composable
 fun KineticVynceEmblem(
     modifier: Modifier = Modifier
@@ -198,6 +199,16 @@ fun KineticVynceEmblem(
     val pathMeasure = remember { PathMeasure() }
     val fullVPath = remember { Path() }
     val partialVPath = remember { Path() }
+    val containerBrush = remember {
+        Brush.linearGradient(colors = listOf(Color(0xFF132A45), Color(0xFF0A192D)))
+    }
+    val borderBrush = remember {
+        Brush.linearGradient(colors = listOf(VynceMint.copy(alpha = 0.85f), VynceSky.copy(alpha = 0.78f)))
+    }
+    val vStrokeBrush = remember {
+        Brush.linearGradient(colors = listOf(VynceMint, VynceSky))
+    }
+    val emblemShape = remember { RoundedCornerShape(30.dp) }
 
     Box(
         modifier = modifier
@@ -208,25 +219,9 @@ fun KineticVynceEmblem(
                 scaleY = containerScale.value
                 rotationZ = containerTilt.value
             }
-            .clip(RoundedCornerShape(30.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF132A45),
-                        Color(0xFF0A192D)
-                    )
-                )
-            )
-            .border(
-                width = 1.6.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        GenZMint.copy(alpha = 0.85f),
-                        GenZSky.copy(alpha = 0.78f)
-                    )
-                ),
-                shape = RoundedCornerShape(30.dp)
-            ),
+            .clip(emblemShape)
+            .background(containerBrush)
+            .border(width = 1.6.dp, brush = borderBrush, shape = emblemShape),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(52.dp)) {
@@ -248,9 +243,7 @@ fun KineticVynceEmblem(
             if (vDrawProgress.value > 0.01f) {
                 drawPath(
                     path = partialVPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(GenZMint, GenZSky)
-                    ),
+                    brush = vStrokeBrush,
                     style = Stroke(
                         width = strokeW,
                         cap = StrokeCap.Round,
@@ -261,7 +254,7 @@ fun KineticVynceEmblem(
 
             if (dotPop.value > 0.01f) {
                 drawCircle(
-                    color = GenZMint,
+                    color = VynceMint,
                     radius = 4.dp.toPx() * dotPop.value.coerceIn(0f, 1.15f),
                     center = Offset(size.width * 0.50f, size.height * 0.26f)
                 )
@@ -270,12 +263,8 @@ fun KineticVynceEmblem(
     }
 }
 
-/**
- * Clean Gen-Z squircle avatar badge with optional photo, static duotone frame,
- * and optional photo-picker camera pill.
- */
 @Composable
-fun GenZAvatarBadge(
+fun VynceAvatarBadge(
     initials: String,
     avatarBitmap: ImageBitmap?,
     modifier: Modifier = Modifier,
@@ -286,7 +275,23 @@ fun GenZAvatarBadge(
     onClick: (() -> Unit)? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val innerShape = remember(cornerRadius) {
+        RoundedCornerShape((cornerRadius - 3.dp).coerceAtLeast(8.dp))
+    }
+    val frameBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                VynceMint.copy(alpha = 0.80f),
+                VynceSky.copy(alpha = 0.75f)
+            )
+        )
+    }
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val fillBrush = remember(primaryContainer, primaryColor) {
+        Brush.linearGradient(colors = listOf(primaryContainer, primaryColor))
+    }
 
     Box(
         modifier = modifier
@@ -310,26 +315,10 @@ fun GenZAvatarBadge(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .border(
-                    width = 1.6.dp,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            GenZMint.copy(alpha = 0.80f),
-                            GenZSky.copy(alpha = 0.75f)
-                        )
-                    ),
-                    shape = shape
-                )
+                .border(width = 1.6.dp, brush = frameBrush, shape = shape)
                 .padding(3.dp)
-                .clip(RoundedCornerShape((cornerRadius - 3.dp).coerceAtLeast(8.dp)))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.primaryContainer,
-                            MaterialTheme.colorScheme.primary
-                        )
-                    )
-                ),
+                .clip(innerShape)
+                .background(fillBrush),
             contentAlignment = Alignment.Center
         ) {
             if (avatarBitmap != null) {
@@ -363,7 +352,7 @@ fun GenZAvatarBadge(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.PhotoCamera,
+                    imageVector = vynceIcon("photo_camera"),
                     contentDescription = "Pick profile photo",
                     tint = VynceTheme.colors.onAccent,
                     modifier = Modifier.size(12.dp)

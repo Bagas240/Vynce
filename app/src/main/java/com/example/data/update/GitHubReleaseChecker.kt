@@ -40,6 +40,8 @@ private data class GitHubLatestReleasePayload(
 object GitHubReleaseChecker {
     private val json = Json { ignoreUnknownKeys = true }
     private val repoSlugRegex = Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+    private val versionNumberRegex = Regex("\\d+")
+    private const val MAX_RESPONSE_CHARS = 65_536
 
     const val CHECK_INTERVAL_MS: Long = 12L * 60L * 60L * 1000L // 12 hours to save data & battery
 
@@ -73,9 +75,15 @@ object GitHubReleaseChecker {
             }
 
             val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                val buffer = CharArray(32_768)
-                val read = reader.read(buffer)
-                if (read > 0) String(buffer, 0, read) else ""
+                val buffer = CharArray(4096)
+                val out = StringBuilder(4096)
+                while (out.length < MAX_RESPONSE_CHARS) {
+                    val maxToRead = minOf(buffer.size, MAX_RESPONSE_CHARS - out.length)
+                    val read = reader.read(buffer, 0, maxToRead)
+                    if (read <= 0) break
+                    out.append(buffer, 0, read)
+                }
+                out.toString()
             }
             if (body.isBlank()) {
                 return@withContext UpdateCheckResult.Unavailable("Empty response from GitHub.")
@@ -124,7 +132,7 @@ object GitHubReleaseChecker {
 
     private fun parseVersionParts(raw: String): List<Int> {
         val cleaned = raw.trim().removePrefix("v").removePrefix("V")
-        return Regex("\\d+").findAll(cleaned)
+        return versionNumberRegex.findAll(cleaned)
             .mapNotNull { it.value.toIntOrNull() }
             .toList()
     }

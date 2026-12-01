@@ -15,10 +15,6 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 
-/**
- * Hardware-backed Android Keystore AES-256-GCM encryption for local sensitive fields
- * and OWASP-grade PBKDF2-HMAC-SHA256 salted PIN hashing with constant-time verification.
- */
 object VaultCrypto {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS = "vynce_vault_aes256_v1"
@@ -35,11 +31,7 @@ object VaultCrypto {
     @Volatile
     private var cachedKey: SecretKey? = null
 
-    /**
-     * Bounded in-memory LRU cache keyed by immutable AES-GCM envelope strings.
-     * Avoids redundant Keystore/GCM cipher allocations during UI recomposition
-     * and is cleared whenever the vault is locked or erased.
-     */
+    // Bounded LRU cache cleared when the vault locks or resets.
     private val decryptCache: MutableMap<String, String> = Collections.synchronizedMap(
         object : LinkedHashMap<String, String>(DECRYPT_CACHE_CAPACITY, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {

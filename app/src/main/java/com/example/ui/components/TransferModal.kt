@@ -58,15 +58,6 @@ fun TransferModal(
     var fromExpanded by remember { mutableStateOf(false) }
     var toExpanded by remember { mutableStateOf(false) }
 
-    LaunchedEffect(open) {
-        if (open) {
-            fromCardId = cards.first().id
-            toCardId = cards.getOrNull(1)?.id ?: cards.first().id
-            amountText = ""
-            noteText = ""
-        }
-    }
-
     LaunchedEffect(open, cards) {
         if (open && cards.size >= 2) {
             if (cards.none { it.id == fromCardId }) {
@@ -208,7 +199,9 @@ fun TransferModal(
                     .testTag("transfer_note_input")
             )
 
-            val parsedAmount = parseMoneyInput(amountText, primaryCurrency)
+            val parsedAmount = remember(amountText, primaryCurrency) {
+                parseMoneyInput(amountText, primaryCurrency)
+            }
             val canSubmit = parsedAmount != null && parsedAmount > 0.0 && fromCardId != toCardId
             if (fromCardId == toCardId) {
                 Text(

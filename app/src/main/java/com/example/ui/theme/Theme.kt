@@ -96,7 +96,6 @@ private val LightExtendedColors = VynceExtendedColors(
     heroSubtext = Color(0xFFE4F1FF),
     success = SuccessLight,
     onSuccess = OnSuccess,
-    warning = WarningColor,
     cardForest = CardForest,
     onCardForest = OnCardForest,
     cardMint = CardMint,
@@ -128,7 +127,6 @@ private val DarkExtendedColors = VynceExtendedColors(
     heroSubtext = Color(0xFFDCEBFF),
     success = SuccessDark,
     onSuccess = OnSuccess,
-    warning = WarningColor,
     cardForest = DarkCardForest,
     onCardForest = DarkOnCardForest,
     cardMint = DarkCardMint,
@@ -162,6 +160,14 @@ val VynceShapes = Shapes(
     extraLarge = RoundedCornerShape(24.dp)
 )
 
+private val LightBackgroundBrush = Brush.verticalGradient(
+    colors = listOf(LightBackground, LightBackground)
+)
+
+private val DarkBackgroundBrush = Brush.verticalGradient(
+    colors = listOf(DarkBackground, DarkBackgroundMid, DarkBackgroundGradientBottom)
+)
+
 object VynceTheme {
     val colors: VynceExtendedColors
         @Composable
@@ -172,15 +178,7 @@ object VynceTheme {
     val backgroundBrush: Brush
         @Composable
         @ReadOnlyComposable
-        get() = if (colors.isDark) {
-            Brush.verticalGradient(
-                colors = listOf(colors.backgroundTop, colors.backgroundMid, colors.backgroundBottom)
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(colors.backgroundTop, colors.backgroundTop)
-            )
-        }
+        get() = if (colors.isDark) DarkBackgroundBrush else LightBackgroundBrush
 }
 
 @Composable

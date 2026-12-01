@@ -29,15 +29,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.components.GenZMint
 import com.example.ui.components.KineticVynceEmblem
 import com.example.ui.components.MotionGraphicBackdrop
+import com.example.ui.components.VynceMint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private val SPLASH_LETTERS = listOf("V", "y", "n", "c", "e")
+
 @Composable
 fun SplashScreen() {
-    val letters = remember { listOf("V", "y", "n", "c", "e") }
+    val letters = SPLASH_LETTERS
     val letterProgress = remember { letters.map { Animatable(0f) } }
     val taglineProgress = remember { Animatable(0f) }
 
@@ -92,7 +94,6 @@ fun SplashScreen() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     letters.forEachIndexed { idx, ch ->
-                        val t = letterProgress[idx].value
                         Text(
                             text = ch,
                             style = MaterialTheme.typography.displayLarge.copy(
@@ -100,8 +101,9 @@ fun SplashScreen() {
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.5).sp
                             ),
-                            color = if (idx == 0) GenZMint else Color.White,
+                            color = if (idx == 0) VynceMint else Color.White,
                             modifier = Modifier.graphicsLayer {
+                                val t = letterProgress[idx].value
                                 alpha = t.coerceIn(0f, 1f)
                                 translationY = (1f - t) * 26f
                                 scaleX = 0.78f + 0.22f * t

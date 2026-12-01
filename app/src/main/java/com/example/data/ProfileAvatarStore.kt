@@ -6,13 +6,15 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -30,6 +32,8 @@ object ProfileAvatarStore {
     private val _avatarBitmap = MutableStateFlow<ImageBitmap?>(null)
     val avatarBitmap = _avatarBitmap
 
+    private val initMutex = Mutex()
+
     @Volatile
     private var initialized = false
 
@@ -38,9 +42,11 @@ object ProfileAvatarStore {
 
     suspend fun ensureLoaded(context: Context) {
         if (initialized) return
-        withContext(Dispatchers.IO) {
-            if (!initialized) {
-                val file = avatarFile(context)
+        val appContext = context.applicationContext
+        initMutex.withLock {
+            if (initialized) return
+            withContext(Dispatchers.IO) {
+                val file = avatarFile(appContext)
                 if (file.exists()) {
                     _avatarBitmap.value = runCatching {
                         BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
@@ -121,10 +127,10 @@ object ProfileAvatarStore {
 
 @Composable
 fun rememberProfileAvatar(): ImageBitmap? {
-    val context = LocalContext.current
-    val avatar by ProfileAvatarStore.avatarBitmap.collectAsState()
-    LaunchedEffect(Unit) {
-        ProfileAvatarStore.ensureLoaded(context)
+    val appContext = LocalContext.current.applicationContext
+    val avatar by ProfileAvatarStore.avatarBitmap.collectAsStateWithLifecycle()
+    LaunchedEffect(appContext) {
+        ProfileAvatarStore.ensureLoaded(appContext)
     }
     return avatar
 }

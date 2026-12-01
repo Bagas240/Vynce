@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -57,17 +58,15 @@ data class VynceUiState(
     val transferOpen: Boolean = false,
     val notificationsOpen: Boolean = false,
     val streakOpen: Boolean = false,
-    val focusedWalletCardId: String? = null,
     val isCheckingUpdates: Boolean = false,
-    val toastMessage: String? = null,
+    val nfcScannerOpen: Boolean = false,
+    val nfcScanErrorResult: EmoneyScanResult? = null,
     val lastSyncedEmoneyOutcome: EmoneySyncOutcome? = null,
     val pinLockoutRemainingSec: Int = 0
 ) {
-    val unreadCount: Int
-        get() = notifications.count { !it.read }
+    val unreadCount: Int = notifications.count { !it.read }
 
-    val netWorthUSD: Double
-        get() = cards.sumOf { it.balance }
+    val netWorthUSD: Double = cards.sumOf { it.balance }
 
     fun formatMoney(
         amountUSD: Double,
@@ -131,14 +130,16 @@ class VynceViewModel(
         val transferOpen: Boolean = false,
         val notificationsOpen: Boolean = false,
         val streakOpen: Boolean = false,
-        val focusedWalletCardId: String? = null,
         val isCheckingUpdates: Boolean = false,
-        val toastMessage: String? = null,
+        val nfcScannerOpen: Boolean = false,
+        val nfcScanErrorResult: EmoneyScanResult? = null,
         val lastSyncedEmoneyOutcome: EmoneySyncOutcome? = null,
         val pinLockoutRemainingSec: Int = 0
     )
 
     private val navModalState = MutableStateFlow(NavModalState())
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
     private var toastJob: Job? = null
     private var lockoutJob: Job? = null
 
@@ -162,9 +163,9 @@ class VynceViewModel(
             transferOpen = nav.transferOpen,
             notificationsOpen = nav.notificationsOpen,
             streakOpen = nav.streakOpen,
-            focusedWalletCardId = nav.focusedWalletCardId,
             isCheckingUpdates = nav.isCheckingUpdates,
-            toastMessage = nav.toastMessage,
+            nfcScannerOpen = nav.nfcScannerOpen,
+            nfcScanErrorResult = nav.nfcScanErrorResult,
             lastSyncedEmoneyOutcome = nav.lastSyncedEmoneyOutcome,
             pinLockoutRemainingSec = nav.pinLockoutRemainingSec
         )
@@ -327,6 +328,8 @@ class VynceViewModel(
             transferOpen = false,
             notificationsOpen = false,
             streakOpen = false,
+            nfcScannerOpen = false,
+            nfcScanErrorResult = null,
             lastSyncedEmoneyOutcome = null
         )
         refreshPinCooldownTicker()
@@ -336,16 +339,15 @@ class VynceViewModel(
         viewModelScope.launch {
             AppIntegrityGuard.resetPinRateLimit()
             lockoutJob?.cancel()
+            toastJob?.cancel()
+            _toastMessage.value = null
             repository.eraseAllData()
             navModalState.value = NavModalState(authStage = AuthStage.ONBOARDING)
         }
     }
 
     fun setActivePage(page: PageId) {
-        navModalState.value = navModalState.value.copy(
-            activePage = page,
-            lastSyncedEmoneyOutcome = if (page == PageId.WALLET) navModalState.value.lastSyncedEmoneyOutcome else null
-        )
+        navModalState.value = navModalState.value.copy(activePage = page)
     }
 
     fun openQuickAdd(kind: TransactionKind = TransactionKind.INCOME, cardId: String = "") {
@@ -376,9 +378,9 @@ class VynceViewModel(
     fun showToast(message: String) {
         toastJob?.cancel()
         toastJob = viewModelScope.launch {
-            navModalState.value = navModalState.value.copy(toastMessage = message)
+            _toastMessage.value = message
             delay(3000)
-            navModalState.value = navModalState.value.copy(toastMessage = null)
+            _toastMessage.value = null
         }
     }
 
@@ -434,15 +436,52 @@ class VynceViewModel(
         }
     }
 
+    fun openNfcScanner() {
+        navModalState.value = navModalState.value.copy(
+            nfcScannerOpen = true,
+            nfcScanErrorResult = null,
+            lastSyncedEmoneyOutcome = null
+        )
+    }
+
+    fun rescanNfc() {
+        navModalState.value = navModalState.value.copy(
+            nfcScannerOpen = true,
+            nfcScanErrorResult = null,
+            lastSyncedEmoneyOutcome = null
+        )
+    }
+
+    fun closeNfcScanner() {
+        navModalState.value = navModalState.value.copy(
+            nfcScannerOpen = false,
+            nfcScanErrorResult = null,
+            lastSyncedEmoneyOutcome = null
+        )
+    }
+
+    fun reportNfcConnectionLost(result: EmoneyScanResult) {
+        navModalState.value = navModalState.value.copy(
+            nfcScannerOpen = true,
+            nfcScanErrorResult = result,
+            lastSyncedEmoneyOutcome = null
+        )
+        showToast("Koneksi NFC terputus. Tempelkan ulang kartu tanpa digeser.")
+    }
+
     fun syncNfcEmoneyScan(result: EmoneyScanResult, showDetectionSheet: Boolean = true) {
+        if (result.connectionLost) {
+            reportNfcConnectionLost(result)
+            return
+        }
         viewModelScope.launch {
             val outcome = repository.syncNfcEmoneyScan(result)
-            val currentIds = uiState.value.cards.map { it.id }
-            if (currentIds.isNotEmpty() && currentIds.first() != outcome.card.id && outcome.card.id in currentIds) {
-                repository.reorderCards(listOf(outcome.card.id) + currentIds.filter { it != outcome.card.id })
-            }
             if (showDetectionSheet) {
-                navModalState.value = navModalState.value.copy(lastSyncedEmoneyOutcome = outcome)
+                navModalState.value = navModalState.value.copy(
+                    nfcScannerOpen = true,
+                    nfcScanErrorResult = null,
+                    lastSyncedEmoneyOutcome = outcome
+                )
             }
             val latestTx = result.lastTransactions.firstOrNull()
             val actionLabel = if (outcome.createdNew) "ditambahkan" else "diperbarui"
@@ -450,10 +489,6 @@ class VynceViewModel(
             val txLabel = latestTx?.let { " · ${it.typeLabel} ${formatIdrCompact(it.amountIdr)}" }.orEmpty()
             showToast("${result.issuer.displayName} $actionLabel · $balanceLabel$txLabel")
         }
-    }
-
-    fun dismissSyncedEmoneySheet() {
-        navModalState.value = navModalState.value.copy(lastSyncedEmoneyOutcome = null)
     }
 
     fun reorderCards(orderedIds: List<String>) {
@@ -609,11 +644,15 @@ class VynceViewModel(
     suspend fun getExportExcelBytes(): ByteArray = repository.exportExcelBytes()
 
     private fun formatIdrCompact(amountIdr: Long): String {
-        val nf = NumberFormat.getNumberInstance(Locale.US)
-        return "Rp${nf.format(amountIdr)}"
+        val formatted = idrFormatter.get()?.format(amountIdr) ?: amountIdr.toString()
+        return "Rp$formatted"
     }
 
     companion object {
+        private val idrFormatter: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
+            NumberFormat.getNumberInstance(Locale.US)
+        }
+
         fun factory(repository: VynceRepository, appVersionName: String): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")

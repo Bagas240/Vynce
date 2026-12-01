@@ -189,9 +189,10 @@ object EmoneyNfcReader {
         techSummary: String
     ): EmoneyScanResult {
         val cardInfoRes = transceiveSafe(isoDep, EmoneyApduParser.MANDIRI_CARD_INFO)
-        val cardNumFallback = transceiveSafe(isoDep, EmoneyApduParser.MANDIRI_CARD_NUMBER_ALT)
         val cardNumber = EmoneyApduParser.parseMandiriCardNumber(cardInfoRes)
-            ?: EmoneyApduParser.parseMandiriCardNumber(cardNumFallback)
+            ?: EmoneyApduParser.parseMandiriCardNumber(
+                transceiveSafe(isoDep, EmoneyApduParser.MANDIRI_CARD_NUMBER_ALT)
+            )
             ?: uidHex
 
         val balanceRes = transceiveSafe(isoDep, EmoneyApduParser.MANDIRI_GET_BALANCE)
@@ -476,21 +477,39 @@ object EmoneyApduParser {
     }
 
     fun containsAscii(bytes: ByteArray, token: String): Boolean {
-        if (bytes.isEmpty()) return false
-        val ascii = bytes.map { b ->
-            val c = b.toInt() and 0xFF
-            if (c in 32..126) c.toChar() else ' '
-        }.joinToString("")
-        return ascii.contains(token, ignoreCase = true)
+        if (bytes.isEmpty() || token.isEmpty() || bytes.size < token.length) return false
+        val limit = bytes.size - token.length
+        for (start in 0..limit) {
+            var matched = true
+            for (offset in token.indices) {
+                val raw = bytes[start + offset].toInt() and 0xFF
+                val actual = if (raw in 32..126) raw.toChar() else ' '
+                if (!actual.equals(token[offset], ignoreCase = true)) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return true
+        }
+        return false
     }
 
     fun extract16DigitAsciiOrBcd(bytes: ByteArray): String? {
         if (bytes.size < 8) return null
-        val asciiDigits = bytes.filter { it in '0'.code.toByte()..'9'.code.toByte() }
-            .map { it.toInt().toChar() }
-            .joinToString("")
-        if (asciiDigits.length >= 16) {
-            return asciiDigits.take(16).chunked(4).joinToString(" ")
+        val formatted = StringBuilder(19)
+        var digitCount = 0
+        for (b in bytes) {
+            val code = b.toInt() and 0xFF
+            if (code in '0'.code..'9'.code) {
+                if (digitCount > 0 && digitCount % 4 == 0) {
+                    formatted.append(' ')
+                }
+                formatted.append(code.toChar())
+                digitCount++
+                if (digitCount == 16) {
+                    return formatted.toString()
+                }
+            }
         }
         return null
     }
@@ -498,15 +517,7 @@ object EmoneyApduParser {
     fun looksLikeFlazzHistorical(hist: ByteArray, sak: Int?, atqa: ByteArray?): Boolean {
         if (containsAscii(hist, "FLAZZ") || containsAscii(hist, "BCA")) return true
         val histHex = formatHex(hist, separator = "")
-        if (histHex.startsWith("7877") || histHex.contains("424341")) return true
-        // Infineon dual-interface Flazz Gen 1/2 SAK 0x28 / 0x88 with ATQA 00 04 / 04 00
-        if ((sak == 0x28 || sak == 0x88) && atqa != null && atqa.size == 2 &&
-            ((atqa[0] == 0x00.toByte() && atqa[1] == 0x04.toByte()) ||
-                (atqa[0] == 0x04.toByte() && atqa[1] == 0x00.toByte()))
-        ) {
-            return false // Only match Flazz if historical bytes confirm; generic ISO-DEP 0x28 could be Mandiri/bank card
-        }
-        return false
+        return histHex.startsWith("7877") || histHex.contains("424341")
     }
 
     fun guessIssuerFromHistorical(hist: ByteArray, sak: Int?, atqa: ByteArray?): EmoneyIssuer {
@@ -545,8 +556,19 @@ object EmoneyApduParser {
         return cmd
     }
 
+    private val HEX_CHARS = "0123456789ABCDEF".toCharArray()
+
     fun formatHex(bytes: ByteArray?, separator: String = " "): String {
         if (bytes == null || bytes.isEmpty()) return ""
-        return bytes.joinToString(separator) { String.format(Locale.US, "%02X", it.toInt() and 0xFF) }
+        val sb = StringBuilder(bytes.size * (2 + separator.length))
+        for (i in bytes.indices) {
+            if (i > 0 && separator.isNotEmpty()) {
+                sb.append(separator)
+            }
+            val v = bytes[i].toInt() and 0xFF
+            sb.append(HEX_CHARS[v ushr 4])
+            sb.append(HEX_CHARS[v and 0x0F])
+        }
+        return sb.toString()
     }
 }

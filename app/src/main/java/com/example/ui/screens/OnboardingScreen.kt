@@ -75,8 +75,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.ProfileAvatarStore
 import com.example.data.rememberProfileAvatar
 import com.example.model.CurrencyCode
-import com.example.ui.components.GenZMint
 import com.example.ui.components.MotionGraphicBackdrop
+import com.example.ui.components.VynceMint
 import com.example.ui.components.vynceIcon
 import com.example.ui.components.vynceStaggeredReveal
 import com.example.ui.theme.VynceTheme
@@ -312,7 +312,7 @@ fun OnboardingScreen(
                             "Pick 4 to 6 digits to protect your flow."
                         },
                         pinLength = currentPin.length,
-                        shakeOffsetPx = shakeOffset.value,
+                        shakeOffsetPx = { shakeOffset.value },
                         errorText = pinError,
                         actionLabel = if (isConfirm) "Finish setup" else "Continue",
                         actionEnabled = currentPin.length in 4..6 && !isCompleting,
@@ -405,7 +405,7 @@ private fun IdentitySetupContent(
                 modifier = Modifier.vynceStaggeredReveal(1),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val duotoneAccent = if (VynceTheme.colors.isDark) GenZMint else MaterialTheme.colorScheme.primary
+                val duotoneAccent = if (VynceTheme.colors.isDark) VynceMint else MaterialTheme.colorScheme.primary
                 Text(
                     text = buildAnnotatedString {
                         append("Set up your\n")

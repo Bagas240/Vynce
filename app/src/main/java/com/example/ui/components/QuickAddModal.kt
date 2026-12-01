@@ -48,6 +48,11 @@ import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 import androidx.compose.ui.unit.dp
 
+private val TRANSACTION_KIND_OPTIONS = listOf(
+    TransactionKind.INCOME to "Income",
+    TransactionKind.EXPENSE to "Expense"
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickAddModal(
@@ -73,20 +78,6 @@ fun QuickAddModal(
             if (initialKind == TransactionKind.INCOME) SpendingCategory.SALARY_TRANSFERS
             else SpendingCategory.GROCERIES_DINING
         )
-    }
-
-    LaunchedEffect(open, initialKind, initialCardId) {
-        if (open) {
-            kind = initialKind
-            cardId = initialCardId.ifEmpty { cards.firstOrNull()?.id ?: "" }
-            category = if (initialKind == TransactionKind.INCOME) {
-                SpendingCategory.SALARY_TRANSFERS
-            } else {
-                SpendingCategory.GROCERIES_DINING
-            }
-            amountText = ""
-            titleText = ""
-        }
     }
 
     LaunchedEffect(open, cards) {
@@ -201,10 +192,7 @@ fun QuickAddModal(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(
-                        TransactionKind.INCOME to "Income",
-                        TransactionKind.EXPENSE to "Expense"
-                    ).forEach { (optionKind, label) ->
+                    TRANSACTION_KIND_OPTIONS.forEach { (optionKind, label) ->
                         val selected = kind == optionKind
                         Surface(
                             modifier = Modifier
@@ -339,7 +327,9 @@ fun QuickAddModal(
                     }
                 }
 
-                val parsedAmount = parseMoneyInput(amountText, primaryCurrency)
+                val parsedAmount = remember(amountText, primaryCurrency) {
+                    parseMoneyInput(amountText, primaryCurrency)
+                }
                 val targetCardId = selectedCard?.id ?: ""
                 VyncePrimaryButton(
                     text = "Save entry",

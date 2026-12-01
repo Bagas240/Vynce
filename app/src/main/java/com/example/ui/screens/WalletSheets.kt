@@ -64,6 +64,16 @@ import com.example.ui.theme.VynceTheme
 import com.example.ui.theme.containerAndContentColors
 import kotlin.math.min
 
+private val WALLET_KIND_ROWS = listOf(
+    listOf("card" to "Bank / E-Wallet", "emoney" to "E-Money NFC"),
+    listOf("asset" to "Stocks / ETF", "crypto" to "Crypto")
+)
+
+private val WALLET_CURRENCY_OPTIONS = listOf(
+    CurrencyCode.IDR to "Rupiah (IDR)",
+    CurrencyCode.USD to "Dollar (USD)"
+)
+
 @Composable
 internal fun SelectedCardDetailsCard(
     card: WalletCard,
@@ -432,7 +442,7 @@ internal fun CardActivitySheet(
                             .fillMaxWidth()
                             .height(min(260, summary.transactions.size * 68).dp)
                     ) {
-                        itemsIndexed(summary.transactions) { index, tx ->
+                        itemsIndexed(summary.transactions, key = { _, tx -> tx.id }) { index, tx ->
                             val isPositive = tx.kind == TransactionKind.INCOME ||
                                 (tx.kind == TransactionKind.TRANSFER && tx.toCardId == card.id)
                             Row(
@@ -559,10 +569,7 @@ internal fun AddWalletCardSheet(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        listOf("card" to "Bank / E-Wallet", "emoney" to "E-Money NFC"),
-                        listOf("asset" to "Stocks / ETF", "crypto" to "Crypto")
-                    ).forEach { rowItems ->
+                    WALLET_KIND_ROWS.forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -631,10 +638,7 @@ internal fun AddWalletCardSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(
-                        CurrencyCode.IDR to "Rupiah (IDR)",
-                        CurrencyCode.USD to "Dollar (USD)"
-                    ).forEach { (code, label) ->
+                    WALLET_CURRENCY_OPTIONS.forEach { (code, label) ->
                         val active = inputCurrency == code
                         Surface(
                             modifier = Modifier
@@ -709,7 +713,9 @@ internal fun AddWalletCardSheet(
                 }
             }
 
-            val parsedBalance = parseMoneyInput(valueText, inputCurrency)
+            val parsedBalance = remember(valueText, inputCurrency) {
+                parseMoneyInput(valueText, inputCurrency)
+            }
             VyncePrimaryButton(
                 text = "Add to wallet stack",
                 containerColor = VynceTheme.colors.accent,

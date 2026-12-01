@@ -57,7 +57,8 @@ fun DashboardScreen(
 ) {
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
     val bottomPad = if (isExpanded) 24.dp else 112.dp
-    val snapshotCards = uiState.cards.take(4)
+    val snapshotCards = remember(uiState.cards) { uiState.cards.take(4) }
+    val recentTransactions = remember(uiState.transactions) { uiState.transactions.take(7) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -94,7 +95,7 @@ fun DashboardScreen(
                     ) {
                         RecentTransactionsSection(
                             uiState = uiState,
-                            transactions = uiState.transactions.take(7),
+                            transactions = recentTransactions,
                             onSeeInsights = { onNavigate(PageId.ANALYTICS) },
                             modifier = Modifier.vynceStaggeredReveal(2)
                         )
@@ -121,7 +122,7 @@ fun DashboardScreen(
             item {
                 RecentTransactionsSection(
                     uiState = uiState,
-                    transactions = uiState.transactions.take(7),
+                    transactions = recentTransactions,
                     onSeeInsights = { onNavigate(PageId.ANALYTICS) },
                     modifier = Modifier.vynceStaggeredReveal(2)
                 )

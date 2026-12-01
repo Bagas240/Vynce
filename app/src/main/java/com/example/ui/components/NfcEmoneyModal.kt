@@ -55,7 +55,6 @@ import com.example.data.EmoneySyncOutcome
 import com.example.nfc.EmoneyIssuer
 import com.example.nfc.EmoneyScanResult
 import com.example.nfc.NfcHardwareStatus
-import com.example.nfc.rememberEmoneyNfcReaderSession
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 import java.text.NumberFormat
@@ -65,27 +64,17 @@ import java.util.Locale
 @Composable
 fun NfcEmoneyModal(
     open: Boolean,
+    hardwareStatus: NfcHardwareStatus,
+    isReading: Boolean,
     detectedOutcome: EmoneySyncOutcome? = null,
-    onDismiss: () -> Unit,
-    onCardDetectedSync: (EmoneyScanResult) -> Unit
+    errorResult: EmoneyScanResult? = null,
+    onRescan: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    if (!open && detectedOutcome == null) return
+    val activeScanResult = detectedOutcome?.scanResult ?: errorResult
+    if (!open && activeScanResult == null) return
 
     val context = LocalContext.current
-    var forceManualRescan by remember(open) { mutableStateOf(false) }
-    var localScanResult by remember(open) { mutableStateOf<EmoneyScanResult?>(null) }
-
-    val activeOutcome = if (forceManualRescan) null else detectedOutcome
-    val activeScanResult = activeOutcome?.scanResult ?: localScanResult
-
-    val (hardwareStatus, isReading) = rememberEmoneyNfcReaderSession(
-        active = (open || detectedOutcome != null) && activeScanResult == null,
-        onCardDetected = { result ->
-            forceManualRescan = false
-            localScanResult = result
-            onCardDetectedSync(result)
-        }
-    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -124,11 +113,8 @@ fun NfcEmoneyModal(
                     result != null -> {
                         EmoneyResultContent(
                             result = result,
-                            createdNew = activeOutcome?.createdNew,
-                            onRescan = {
-                                forceManualRescan = true
-                                localScanResult = null
-                            },
+                            createdNew = detectedOutcome?.createdNew,
+                            onRescan = onRescan,
                             onDone = onDismiss
                         )
                     }
@@ -186,15 +172,16 @@ private fun NfcReadyCard(isReading: Boolean) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val readyBrush = remember {
+                Brush.linearGradient(
+                    colors = listOf(VynceMint.copy(alpha = 0.20f), VynceSky.copy(alpha = 0.22f))
+                )
+            }
             Box(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(GenZMint.copy(alpha = 0.20f), GenZSky.copy(alpha = 0.22f))
-                        )
-                    ),
+                    .background(readyBrush),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -287,27 +274,33 @@ private fun EmoneyResultContent(
         )
     }
 
-    val cardGradient = when (result.issuer) {
-        EmoneyIssuer.MANDIRI_EMONEY -> listOf(Color(0xFF0C3659), Color(0xFF155E95))
-        EmoneyIssuer.BCA_FLAZZ -> listOf(Color(0xFF0E4DA4), Color(0xFF0D7C9E))
-        EmoneyIssuer.BNI_TAPCASH -> listOf(Color(0xFF0A4D5C), Color(0xFFD96B27))
-        EmoneyIssuer.BRI_BRIZZI -> listOf(Color(0xFF0B3C78), Color(0xFF2872C6))
-        EmoneyIssuer.DKI_JAKCARD -> listOf(Color(0xFF9C2D19), Color(0xFFD1542C))
-        EmoneyIssuer.KMT_FELICA -> listOf(Color(0xFF2A2F45), Color(0xFF53618C))
-        EmoneyIssuer.UNKNOWN_NFC -> listOf(Color(0xFF1E293B), Color(0xFF334155))
+    val cardBrush = remember(result.issuer) {
+        val cardGradient = when (result.issuer) {
+            EmoneyIssuer.MANDIRI_EMONEY -> listOf(Color(0xFF0C3659), Color(0xFF155E95))
+            EmoneyIssuer.BCA_FLAZZ -> listOf(Color(0xFF0E4DA4), Color(0xFF0D7C9E))
+            EmoneyIssuer.BNI_TAPCASH -> listOf(Color(0xFF0A4D5C), Color(0xFFD96B27))
+            EmoneyIssuer.BRI_BRIZZI -> listOf(Color(0xFF0B3C78), Color(0xFF2872C6))
+            EmoneyIssuer.DKI_JAKCARD -> listOf(Color(0xFF9C2D19), Color(0xFFD1542C))
+            EmoneyIssuer.KMT_FELICA -> listOf(Color(0xFF2A2F45), Color(0xFF53618C))
+            EmoneyIssuer.UNKNOWN_NFC -> listOf(Color(0xFF1E293B), Color(0xFF334155))
+        }
+        Brush.linearGradient(cardGradient)
     }
 
-    val statusBadgeText = when (createdNew) {
-        true -> "Kartu baru otomatis ditambahkan ke Wallet"
-        false -> "Saldo & data kartu di Wallet diperbarui"
-        null -> "Tersinkron ke Wallet"
+    val isConnectionInterrupted = result.connectionLost
+    val badgeColor = if (isConnectionInterrupted) MaterialTheme.colorScheme.error else VynceTheme.colors.success
+    val statusBadgeText = when {
+        isConnectionInterrupted -> "Pembacaan terputus · tempelkan ulang kartu"
+        createdNew == true -> "Kartu baru otomatis ditambahkan ke Wallet"
+        createdNew == false -> "Saldo & data kartu di Wallet diperbarui"
+        else -> "Tersinkron ke Wallet"
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(
             shape = CircleShape,
-            color = VynceTheme.colors.success.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, VynceTheme.colors.success.copy(alpha = 0.35f)),
+            color = badgeColor.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
@@ -321,15 +314,18 @@ private fun EmoneyResultContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = vynceIcon("check_circle", filled = true),
+                    imageVector = vynceIcon(
+                        if (isConnectionInterrupted) "error_outline" else "check_circle",
+                        filled = !isConnectionInterrupted
+                    ),
                     contentDescription = null,
-                    tint = VynceTheme.colors.success,
+                    tint = badgeColor,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = statusBadgeText,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = VynceTheme.colors.success,
+                    color = badgeColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -347,7 +343,7 @@ private fun EmoneyResultContent(
         ) {
             Column(
                 modifier = Modifier
-                    .background(Brush.linearGradient(cardGradient))
+                    .background(cardBrush)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -509,7 +505,11 @@ private fun EmoneyResultContent(
     }
 }
 
+private val idrNumberFormatter: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
+    NumberFormat.getNumberInstance(Locale.US)
+}
+
 private fun formatIdr(amountIdr: Long): String {
-    val nf = NumberFormat.getNumberInstance(Locale.US)
-    return "Rp${nf.format(amountIdr)}"
+    val formatted = idrNumberFormatter.get()?.format(amountIdr) ?: amountIdr.toString()
+    return "Rp$formatted"
 }

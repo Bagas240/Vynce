@@ -1,17 +1,9 @@
 package com.example.data.security
 
 import android.app.Activity
-import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.view.WindowManager
 import com.example.BuildConfig
 
-/**
- * Layered runtime security guard:
- * - Applies FLAG_SECURE on production release builds to block screenshots and Recents snapshots
- *   while preserving debug build previewing in developer tools.
- * - Enforces exponential PIN attempt backoff to prevent automated or physical brute-force guessing.
- */
 object AppIntegrityGuard {
     private const val FREE_ATTEMPTS = 5
     private const val BASE_LOCKOUT_MS = 15_000L
@@ -30,11 +22,6 @@ object AppIntegrityGuard {
                 WindowManager.LayoutParams.FLAG_SECURE
             )
         }
-    }
-
-    fun isReleaseHardened(context: Context): Boolean {
-        val isDebuggableFlagSet = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        return !isDebuggableFlagSet
     }
 
     fun remainingCooldownMs(nowMs: Long = System.currentTimeMillis()): Long {

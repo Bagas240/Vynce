@@ -38,7 +38,12 @@ import com.example.nfc.EmoneyScanResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -60,72 +65,72 @@ data class EmoneySyncOutcome(
 class VynceRepository(private val database: VynceDatabase) {
     private val dao = database.vynceDao()
     private val json = Json { prettyPrint = true }
+    private val initMutex = Mutex()
+
+    @Volatile
+    private var initialized = false
 
     val stateFlow: Flow<VyncePersistedState> = combine(
-        dao.observeCards(),
-        dao.observeTransactions(),
-        dao.observePots(),
-        dao.observeDebts(),
-        dao.observeProfile(),
-        dao.observeSettings(),
-        dao.observeNotifications()
+        dao.observeCards().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
+        dao.observeTransactions().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
+        dao.observePots().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
+        dao.observeDebts().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
+        dao.observeProfile().map { it?.toDomain() ?: VynceDefaults.initialProfile }.distinctUntilChanged(),
+        dao.observeSettings().map { it?.toDomain() ?: VynceDefaults.initialSettings }.distinctUntilChanged(),
+        dao.observeNotifications().map { list -> list.map { it.toDomain() } }.distinctUntilChanged()
     ) { values ->
         @Suppress("UNCHECKED_CAST")
-        val cards = (values[0] as List<WalletCardEntity>).map { it.toDomain() }
-        @Suppress("UNCHECKED_CAST")
-        val transactions = (values[1] as List<TransactionEntity>).map { it.toDomain() }
-        @Suppress("UNCHECKED_CAST")
-        val pots = (values[2] as List<SavingPotEntity>).map { it.toDomain() }
-        @Suppress("UNCHECKED_CAST")
-        val debts = (values[3] as List<DebtRecordEntity>).map { it.toDomain() }
-        val profile = (values[4] as? UserProfileEntity)?.toDomain()
-            ?: VynceDefaults.initialProfile
-        val settings = (values[5] as? AppSettingsEntity)?.toDomain()
-            ?: VynceDefaults.initialSettings
-        @Suppress("UNCHECKED_CAST")
-        val notifications = (values[6] as List<NotificationEntity>).map { it.toDomain() }
-
         VyncePersistedState(
-            cards = cards,
-            transactions = transactions,
-            savingsPots = pots,
-            debts = debts,
-            profile = profile,
-            settings = settings,
-            notifications = notifications
+            cards = values[0] as List<WalletCard>,
+            transactions = values[1] as List<TransactionItem>,
+            savingsPots = values[2] as List<SavingPot>,
+            debts = values[3] as List<DebtRecord>,
+            profile = values[4] as UserProfile,
+            settings = values[5] as AppSettings,
+            notifications = values[6] as List<NotificationItem>
         )
     }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
     suspend fun ensureInitialized() {
-        database.withTransaction {
-            if (dao.getProfileOnce() == null) {
-                dao.upsertProfile(VynceDefaults.initialProfile.toEntity())
-            }
-            if (dao.getSettingsOnce() == null) {
-                dao.upsertSettings(VynceDefaults.initialSettings.toEntity())
-            }
-            val existingCards = dao.getCardsOnce().map { it.toDomain() }
-            if (existingCards.none {
-                    it.id == VynceDefaults.DEFAULT_EMONEY_CARD_ID ||
-                        it.category.equals("E-Money NFC", ignoreCase = true)
+        if (initialized) return
+        initMutex.withLock {
+            if (initialized) return
+            database.withTransaction {
+                if (dao.getProfileOnce() == null) {
+                    dao.upsertProfile(VynceDefaults.initialProfile.toEntity())
                 }
-            ) {
-                dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
+                if (dao.getSettingsOnce() == null) {
+                    dao.upsertSettings(VynceDefaults.initialSettings.toEntity())
+                }
+                val existingCards = dao.getCardsOnce().map { it.toDomain() }
+                if (existingCards.none {
+                        it.id == VynceDefaults.DEFAULT_EMONEY_CARD_ID ||
+                            it.category.equals("E-Money NFC", ignoreCase = true)
+                    }
+                ) {
+                    dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
+                }
             }
+            initialized = true
         }
     }
 
     suspend fun eraseAllData() {
         VaultCrypto.clearSessionCache()
-        database.withTransaction {
-            dao.clearCards()
-            dao.clearTransactions()
-            dao.clearPots()
-            dao.clearDebts()
-            dao.clearNotifications()
-            dao.upsertProfile(VynceDefaults.initialProfile.toEntity())
-            dao.upsertSettings(VynceDefaults.initialSettings.toEntity())
-            dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
+        initMutex.withLock {
+            database.withTransaction {
+                dao.clearCards()
+                dao.clearTransactions()
+                dao.clearPots()
+                dao.clearDebts()
+                dao.clearNotifications()
+                dao.upsertProfile(VynceDefaults.initialProfile.toEntity())
+                dao.upsertSettings(VynceDefaults.initialSettings.toEntity())
+                dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
+            }
+            initialized = true
         }
     }
 
@@ -448,7 +453,7 @@ class VynceRepository(private val database: VynceDatabase) {
                 } else {
                     TransactionKind.EXPENSE
                 }
-                val existingCardTxs = dao.getTransactionsOnce().filter { it.cardId == outcome.card.id }
+                val existingCardTxs = dao.getRecentTransactionsForCard(outcome.card.id)
                 val alreadyLogged = existingCardTxs.any {
                     val domain = it.toDomain()
                     domain.title == latestTx.typeLabel &&
@@ -509,9 +514,11 @@ class VynceRepository(private val database: VynceDatabase) {
     }
 
     suspend fun toggleFreezeCard(cardId: String) {
-        val cards = dao.getCardsOnce()
-        val card = cards.firstOrNull { it.id == cardId } ?: return
-        dao.upsertCard(card.copy(frozen = !card.frozen))
+        database.withTransaction {
+            val cards = dao.getCardsOnce()
+            val card = cards.firstOrNull { it.id == cardId } ?: return@withTransaction
+            dao.upsertCard(card.copy(frozen = !card.frozen))
+        }
     }
 
     suspend fun topUpPot(potId: String, amount: Double) {
@@ -561,14 +568,16 @@ class VynceRepository(private val database: VynceDatabase) {
     }
 
     suspend fun updatePotAutoSave(potId: String, enabled: Boolean, monthlyAmount: Double) {
-        val existing = dao.getPotById(potId) ?: return
         val safeMonthly = if (monthlyAmount.isFinite()) max(10.0, round2(monthlyAmount)) else 100.0
-        dao.upsertPot(
-            existing.copy(
-                autoSaveEnabled = enabled,
-                autoSaveMonthly = safeMonthly
+        database.withTransaction {
+            val existing = dao.getPotById(potId) ?: return@withTransaction
+            dao.upsertPot(
+                existing.copy(
+                    autoSaveEnabled = enabled,
+                    autoSaveMonthly = safeMonthly
+                )
             )
-        )
+        }
     }
 
     suspend fun addDebt(
@@ -627,11 +636,13 @@ class VynceRepository(private val database: VynceDatabase) {
     }
 
     suspend fun settleDebt(debtId: String) {
-        val existing = dao.getDebtById(debtId) ?: return
-        val wasSettled = existing.status == DebtStatus.SETTLED.displayName
-        val nextStatus = if (wasSettled) DebtStatus.PENDING.displayName else DebtStatus.SETTLED.displayName
-        val nextPaid = if (wasSettled) 0.0 else existing.amount
-        dao.upsertDebt(existing.copy(status = nextStatus, paidAmount = nextPaid))
+        database.withTransaction {
+            val existing = dao.getDebtById(debtId) ?: return@withTransaction
+            val wasSettled = existing.status == DebtStatus.SETTLED.displayName
+            val nextStatus = if (wasSettled) DebtStatus.PENDING.displayName else DebtStatus.SETTLED.displayName
+            val nextPaid = if (wasSettled) 0.0 else existing.amount
+            dao.upsertDebt(existing.copy(status = nextStatus, paidAmount = nextPaid))
+        }
     }
 
     suspend fun deleteDebt(debtId: String) {
@@ -645,29 +656,33 @@ class VynceRepository(private val database: VynceDatabase) {
         phone: String,
         taxResidency: String
     ) {
-        val currentEntity = dao.getProfileOnce() ?: VynceDefaults.initialProfile.toEntity()
-        val currentDomain = currentEntity.toDomain()
-        val cleanName = name.trim().ifEmpty { currentDomain.name }
-        val cleanUsername = username.trim().lowercase(Locale.US).ifEmpty { currentDomain.username }
-        val updatedDomain = currentDomain.copy(
-            name = cleanName,
-            username = cleanUsername,
-            email = email.trim(),
-            phone = phone.trim(),
-            taxResidency = taxResidency.trim(),
-            initials = computeInitials(cleanName)
-        )
-        dao.upsertProfile(
-            updatedDomain.toEntity(
-                pinHash = currentEntity.pinHash,
-                pinSalt = currentEntity.pinSalt
+        database.withTransaction {
+            val currentEntity = dao.getProfileOnce() ?: VynceDefaults.initialProfile.toEntity()
+            val currentDomain = currentEntity.toDomain()
+            val cleanName = name.trim().ifEmpty { currentDomain.name }
+            val cleanUsername = username.trim().lowercase(Locale.US).ifEmpty { currentDomain.username }
+            val updatedDomain = currentDomain.copy(
+                name = cleanName,
+                username = cleanUsername,
+                email = email.trim(),
+                phone = phone.trim(),
+                taxResidency = taxResidency.trim(),
+                initials = computeInitials(cleanName)
             )
-        )
+            dao.upsertProfile(
+                updatedDomain.toEntity(
+                    pinHash = currentEntity.pinHash,
+                    pinSalt = currentEntity.pinSalt
+                )
+            )
+        }
     }
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val current = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
-        dao.upsertSettings(transform(current).toEntity())
+        database.withTransaction {
+            val current = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
+            dao.upsertSettings(transform(current).toEntity())
+        }
     }
 
     suspend fun checkForGitHubUpdates(
@@ -724,14 +739,14 @@ class VynceRepository(private val database: VynceDatabase) {
         dao.deleteNotificationById(id)
     }
 
-    suspend fun exportJson(): String {
+    suspend fun exportJson(): String = withContext(Dispatchers.Default) {
         val snapshot = stateFlow.first()
-        return json.encodeToString(snapshot)
+        json.encodeToString(snapshot)
     }
 
-    suspend fun exportExcelBytes(): ByteArray {
+    suspend fun exportExcelBytes(): ByteArray = withContext(Dispatchers.Default) {
         val snapshot = stateFlow.first()
-        return ExcelWorkbookExporter.generateWorkbookBytes(snapshot)
+        ExcelWorkbookExporter.generateWorkbookBytes(snapshot)
     }
 
     companion object {

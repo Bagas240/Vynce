@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.nfc.NfcAdapter
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,8 +21,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class NfcHardwareStatus {
     UNSUPPORTED,
@@ -28,17 +32,30 @@ enum class NfcHardwareStatus {
     READY
 }
 
+@Stable
+class EmoneyNfcSessionState(
+    val hardwareStatus: NfcHardwareStatus,
+    val isReading: Boolean,
+    val resetDebounce: () -> Unit
+)
+
 /**
- * Lifecycle-aware NFC card reader service active strictly inside Wallet / NFC scan UI.
- * Dispatches APDU/FeliCa parsing on Dispatchers.IO and debounces duplicate tag taps to save battery & CPU.
+ * Single-owner lifecycle-aware NFC card reader coordinator.
+ * Uses EXTRA_READER_PRESENCE_CHECK_DELAY so multi-APDU e-Money transactions aren't interrupted
+ * prematurely by hardware presence polls, and only debounces completed non-interrupted scans.
  */
 object EmoneyNfcService {
     private const val READER_FLAGS = NfcAdapter.FLAG_READER_NFC_A or
         NfcAdapter.FLAG_READER_NFC_B or
         NfcAdapter.FLAG_READER_NFC_F or
+        NfcAdapter.FLAG_READER_NFC_V or
         NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
 
     private const val DUPLICATE_DEBOUNCE_MS = 1600L
+
+    private val READER_EXTRAS = Bundle().apply {
+        putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 500)
+    }
 
     fun inspectHardwareStatus(context: Context): NfcHardwareStatus {
         val adapter = NfcAdapter.getDefaultAdapter(context) ?: return NfcHardwareStatus.UNSUPPORTED
@@ -53,6 +70,7 @@ object EmoneyNfcService {
         onReadingChanged: (Boolean) -> Unit,
         onResult: suspend (EmoneyScanResult) -> Unit
     ): Boolean {
+        val readInFlight = AtomicBoolean(false)
         return runCatching {
             adapter.enableReaderMode(
                 activity,
@@ -62,18 +80,29 @@ object EmoneyNfcService {
                     if (!debounceState.shouldAccept(uidHex, now)) {
                         return@enableReaderMode
                     }
-                    debounceState.markSeen(uidHex, now)
+                    if (!scope.isActive || !readInFlight.compareAndSet(false, true)) {
+                        return@enableReaderMode
+                    }
                     scope.launch {
                         onReadingChanged(true)
-                        val parsed = withContext(Dispatchers.IO) {
-                            EmoneyNfcReader.readTag(tag)
+                        val parsed = try {
+                            withContext(Dispatchers.IO) {
+                                EmoneyNfcReader.readTag(tag)
+                            }
+                        } finally {
+                            readInFlight.set(false)
+                            onReadingChanged(false)
                         }
-                        onReadingChanged(false)
-                        onResult(parsed)
+                        if (!parsed.connectionLost) {
+                            debounceState.markSeen(uidHex, SystemClock.elapsedRealtime())
+                        }
+                        if (isActive) {
+                            onResult(parsed)
+                        }
                     }
                 },
                 READER_FLAGS,
-                null
+                READER_EXTRAS
             )
             true
         }.getOrDefault(false)
@@ -111,7 +140,7 @@ object EmoneyNfcService {
 fun rememberEmoneyNfcReaderSession(
     active: Boolean,
     onCardDetected: (EmoneyScanResult) -> Unit
-): Pair<NfcHardwareStatus, Boolean> {
+): EmoneyNfcSessionState {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -170,7 +199,13 @@ fun rememberEmoneyNfcReaderSession(
         }
     }
 
-    return hardwareStatus to isReading
+    return remember(hardwareStatus, isReading, debounceState) {
+        EmoneyNfcSessionState(
+            hardwareStatus = hardwareStatus,
+            isReading = isReading,
+            resetDebounce = { debounceState.reset() }
+        )
+    }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

@@ -32,6 +32,9 @@ interface VynceDao {
     @Query("SELECT * FROM transactions ORDER BY createdAt DESC")
     suspend fun getTransactionsOnce(): List<TransactionEntity>
 
+    @Query("SELECT * FROM transactions WHERE cardId = :cardId ORDER BY createdAt DESC LIMIT 10")
+    suspend fun getRecentTransactionsForCard(cardId: String): List<TransactionEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTransaction(tx: TransactionEntity)
 

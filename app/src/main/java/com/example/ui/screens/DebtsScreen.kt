@@ -61,6 +61,7 @@ import com.example.ui.components.VynceModalHeader
 import com.example.ui.components.VyncePillTabRow
 import com.example.ui.components.VyncePrimaryButton
 import com.example.ui.components.VynceSurfaceCard
+import com.example.ui.components.fractionalWidth
 import com.example.ui.components.iosPressScale
 import com.example.ui.components.vynceCardWobbleReveal
 import com.example.ui.components.vynceIcon
@@ -68,6 +69,11 @@ import com.example.ui.components.vynceStaggeredReveal
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 import java.util.Locale
+
+private val DEBT_KIND_OPTIONS = listOf(
+    DebtKind.RECEIVABLE to "Owed to you",
+    DebtKind.PAYABLE to "You owe"
+)
 
 private enum class DebtFilter(val id: String, val label: String) {
     ALL("all", "All"),
@@ -333,7 +339,7 @@ fun DebtsScreen(
                         val isReceivable = debt.kind == DebtKind.RECEIVABLE
                         val isSettled = debt.status == DebtStatus.SETTLED
                         val hasPartial = debt.paidAmount > 0.0 && !isSettled
-                        val paidFraction by animateFloatAsState(
+                        val paidFractionState = animateFloatAsState(
                             targetValue = if (debt.amount > 0.0) {
                                 (debt.paidAmount / debt.amount).toFloat().coerceIn(0f, 1f)
                             } else 0f,
@@ -450,7 +456,7 @@ fun DebtsScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(paidFraction.coerceAtLeast(0.04f))
+                                            .fractionalWidth(paidFractionState, minFraction = 0.04f)
                                             .fillMaxHeight()
                                             .clip(CircleShape)
                                             .background(
@@ -540,10 +546,7 @@ private fun RecordDebtSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(
-                    DebtKind.RECEIVABLE to "Owed to you",
-                    DebtKind.PAYABLE to "You owe"
-                ).forEach { (optionKind, label) ->
+                DEBT_KIND_OPTIONS.forEach { (optionKind, label) ->
                     val selected = kind == optionKind
                     Surface(
                         modifier = Modifier
@@ -626,7 +629,9 @@ private fun RecordDebtSheet(
                     .testTag("record_debt_note_input")
             )
 
-            val parsedAmount = parseMoneyInput(amount, primaryCurrency)
+            val parsedAmount = remember(amount, primaryCurrency) {
+                parseMoneyInput(amount, primaryCurrency)
+            }
             val minDebt = if (primaryCurrency == CurrencyCode.IDR) 1000.0 else 1.0
             VyncePrimaryButton(
                 text = "Save record",
@@ -800,15 +805,18 @@ private fun DebtDetailSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    val installmentPresets = remember(debt.remainingAmount) {
                         listOf(
                             "25%" to (debt.remainingAmount * 0.25),
                             "50%" to (debt.remainingAmount * 0.50),
                             "All" to debt.remainingAmount
-                        ).forEach { (label, presetVal) ->
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        installmentPresets.forEach { (label, presetVal) ->
                             Surface(
                                 onClick = {
                                     installmentInput = formatPresetInput(presetVal)
@@ -850,7 +858,9 @@ private fun DebtDetailSheet(
                                 .testTag("debt_installment_input")
                         )
 
-                        val parsedInstallment = parseMoneyInput(installmentInput, currency)
+                        val parsedInstallment = remember(installmentInput, currency) {
+                            parseMoneyInput(installmentInput, currency)
+                        }
                         val validInstallment = parsedInstallment != null && parsedInstallment > 0.0
                         Surface(
                             onClick = {

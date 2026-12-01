@@ -75,6 +75,8 @@ private enum class PinRecoveryStep {
     CONFIRM_NEW_PIN
 }
 
+private val SHAKE_KEYFRAMES = listOf(-18f, 18f, -12f, 12f, -6f, 0f)
+
 @Composable
 fun PinLockScreen(
     profile: UserProfile,
@@ -121,7 +123,7 @@ fun PinLockScreen(
     }
 
     suspend fun playErrorShake() {
-        listOf(-18f, 18f, -12f, 12f, -6f, 0f).forEach { target ->
+        SHAKE_KEYFRAMES.forEach { target ->
             shakeOffset.animateTo(
                 targetValue = target,
                 animationSpec = spring(stiffness = Spring.StiffnessHigh)
@@ -231,7 +233,7 @@ fun PinLockScreen(
                         title = "Welcome back",
                         subtitle = "Enter your PIN to unlock your vault",
                         pinLength = enteredPin.length,
-                        shakeOffsetPx = shakeOffset.value,
+                        shakeOffsetPx = { shakeOffset.value },
                         errorText = effectiveError,
                         actionLabel = when {
                             isLockedOut -> "Wait ${pinLockoutRemainingSec}s"
@@ -434,7 +436,7 @@ fun PinLockScreen(
                             "Choose 4 to 6 digits to secure your account."
                         },
                         pinLength = activePin.length,
-                        shakeOffsetPx = shakeOffset.value,
+                        shakeOffsetPx = { shakeOffset.value },
                         errorText = recoveryError,
                         actionLabel = if (isConfirm) "Save PIN & unlock" else "Continue",
                         actionEnabled = activePin.length in 4..6 && !isResetting,

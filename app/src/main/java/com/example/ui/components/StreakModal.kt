@@ -26,7 +26,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.StreakTier
+import com.example.ui.theme.StreakNovaBadgeBg
 import com.example.ui.theme.VynceTheme
+
+private fun StreakTier.rangeLabel(): String = when (this) {
+    StreakTier.EMBER -> "1–2 days"
+    StreakTier.BLAZE -> "3–6 days"
+    StreakTier.PLASMA -> "7–13 days"
+    StreakTier.OBSIDIAN -> "14–29 days"
+    StreakTier.NOVA -> "30+ days"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,13 +122,7 @@ fun StreakModal(
                     val tierColor = streakFlameColor(tier)
                     val isUnlocked = streakDays >= tier.minDays
                     val isCurrent = streakDays > 0 && currentTier == tier
-                    val rangeLabel = when (tier) {
-                        StreakTier.EMBER -> "1–2 days"
-                        StreakTier.BLAZE -> "3–6 days"
-                        StreakTier.PLASMA -> "7–13 days"
-                        StreakTier.OBSIDIAN -> "14–29 days"
-                        StreakTier.NOVA -> "30+ days"
-                    }
+                    val rangeLabel = tier.rangeLabel()
 
                     Surface(
                         modifier = Modifier
@@ -150,7 +153,7 @@ fun StreakModal(
                                         .size(30.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (tier == StreakTier.NOVA) Color(0xFF0C3659)
+                                            if (tier == StreakTier.NOVA) StreakNovaBadgeBg
                                             else if (tier == StreakTier.OBSIDIAN) Color.White
                                             else tierColor.copy(alpha = 0.18f)
                                         ),
