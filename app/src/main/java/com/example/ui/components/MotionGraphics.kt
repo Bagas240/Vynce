@@ -87,9 +87,9 @@ fun MotionGraphicBackdrop(
         remember {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color(0xFF07111E),
-                    Color(0xFF0C1C31),
-                    Color(0xFF081424)
+                    Color(0xFF0E1115),
+                    Color(0xFF141A22),
+                    Color(0xFF0F1318)
                 )
             )
         }
@@ -97,17 +97,23 @@ fun MotionGraphicBackdrop(
         VynceTheme.backgroundBrush
     }
 
-    val skyAlpha = if (intense) 0.24f else 0.14f
-    val mintAlpha = if (intense) 0.18f else if (isDark) 0.10f else 0.11f
+    val skyAlpha = if (intense) 0.14f else if (isDark) 0.11f else 0.11f
+    val mintAlpha = if (intense) 0.08f else if (isDark) 0.04f else 0.09f
 
-    val skyBlobBrush = remember(skyAlpha) {
+    val skyBlobBrush = remember(skyAlpha, isDark) {
         Brush.radialGradient(
-            colors = listOf(VynceSky.copy(alpha = skyAlpha), Color.Transparent)
+            colors = listOf(
+                (if (isDark) Color(0xFF235699) else VynceSky).copy(alpha = skyAlpha),
+                Color.Transparent
+            )
         )
     }
-    val mintBlobBrush = remember(mintAlpha) {
+    val mintBlobBrush = remember(mintAlpha, isDark) {
         Brush.radialGradient(
-            colors = listOf(VynceMint.copy(alpha = mintAlpha), Color.Transparent)
+            colors = listOf(
+                (if (isDark) Color(0xFF1B3A63) else VynceMint).copy(alpha = mintAlpha),
+                Color.Transparent
+            )
         )
     }
 

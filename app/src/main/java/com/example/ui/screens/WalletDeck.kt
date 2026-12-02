@@ -1,11 +1,15 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -51,12 +55,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.data.CardArtworkStore
+import com.example.data.rememberCardArtwork
 import com.example.model.CardColorKey
 import com.example.model.TransactionItem
 import com.example.model.TransactionKind
@@ -126,6 +134,7 @@ internal fun AppleWalletDeck(
     onShuffleFrontToBack: (String) -> Unit,
     onSwapPositions: (Int, Int) -> Unit,
     onOpenCardActivity: (WalletCard) -> Unit,
+    onUpdateCardArtwork: (String, String) -> Unit,
     onRequestAddCard: () -> Unit
 ) {
     if (visibleCards.isEmpty()) {
@@ -471,11 +480,18 @@ internal fun AppleWalletDeck(
                         )
                     }
 
+                    val customArtwork = rememberCardArtwork(card.customImagePath)
+                    val frontFgColor = if (customArtwork != null && !(isFront && showBackFace)) {
+                        Color.White
+                    } else {
+                        fgColor
+                    }
+
                     Surface(
                         modifier = cardModifier,
                         shape = RoundedCornerShape(24.dp),
                         color = Color.Transparent,
-                        contentColor = fgColor,
+                        contentColor = frontFgColor,
                         shadowElevation = if (isDraggingThis) 14.dp else if (isFront) 8.dp else 2.dp,
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
                     ) {
@@ -493,9 +509,30 @@ internal fun AppleWalletDeck(
                                     summary = summary,
                                     uiState = uiState,
                                     fgColor = fgColor,
-                                    onFlipBack = { isFrontFlipped = false }
+                                    onUpdateCardArtwork = onUpdateCardArtwork
                                 )
                             } else {
+                                if (customArtwork != null) {
+                                    Image(
+                                        bitmap = customArtwork,
+                                        contentDescription = "${card.title} card design",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color.Black.copy(alpha = 0.56f),
+                                                        Color.Black.copy(alpha = 0.14f),
+                                                        Color.Black.copy(alpha = 0.64f)
+                                                    )
+                                                )
+                                            )
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -515,13 +552,13 @@ internal fun AppleWalletDeck(
                                             Icon(
                                                 imageVector = vynceIcon(card.icon),
                                                 contentDescription = null,
-                                                tint = fgColor,
+                                                tint = frontFgColor,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
                                                 text = card.title + if (card.frozen) " (Frozen)" else "",
                                                 style = MaterialTheme.typography.titleMedium,
-                                                color = fgColor,
+                                                color = frontFgColor,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -529,7 +566,7 @@ internal fun AppleWalletDeck(
                                         Text(
                                             text = displayBalance,
                                             style = MonoTextStyle.copy(fontWeight = FontWeight.SemiBold),
-                                            color = fgColor,
+                                            color = frontFgColor,
                                             maxLines = 1
                                         )
                                     }
@@ -547,7 +584,7 @@ internal fun AppleWalletDeck(
                                                 Text(
                                                     text = if (card.number.isNotBlank()) "${card.category} · ${card.number}" else card.category,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = fgColor.copy(alpha = 0.88f),
+                                                    color = frontFgColor.copy(alpha = 0.90f),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -565,14 +602,14 @@ internal fun AppleWalletDeck(
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 fontFeatureSettings = "tnum"
                                                             ),
-                                                            color = fgColor,
+                                                            color = frontFgColor,
                                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                         )
                                                     }
                                                     Text(
                                                         text = "Double-tap to flip",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = fgColor.copy(alpha = 0.76f)
+                                                        color = frontFgColor.copy(alpha = 0.80f)
                                                     )
                                                 }
                                             }
@@ -645,8 +682,26 @@ private fun WalletCardBackFace(
     summary: CardFlowSummary,
     uiState: VynceUiState,
     fgColor: Color,
-    onFlipBack: () -> Unit
+    onUpdateCardArtwork: (String, String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isProcessingPhoto by remember(card.id) { mutableStateOf(false) }
+    val cardPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingPhoto = true
+                val savedPath = CardArtworkStore.saveFromUri(context, uri)
+                isProcessingPhoto = false
+                if (!savedPath.isNullOrBlank()) {
+                    onUpdateCardArtwork(card.id, savedPath)
+                }
+            }
+        }
+    }
+
     val totalFlow = (summary.inflow + summary.outflow).takeIf { it > 0.0 } ?: 1.0
     val inflowShare = (summary.inflow / totalFlow).toFloat().coerceIn(0.08f, 0.92f)
 
@@ -670,37 +725,74 @@ private fun WalletCardBackFace(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (card.number.isNotBlank()) {
-                    Text(
-                        text = card.number,
-                        style = MonoTextStyle,
-                        color = fgColor.copy(alpha = 0.78f)
-                    )
-                }
+                Text(
+                    text = if (card.number.isNotBlank()) "${card.number} · Double-tap untuk ke depan"
+                    else "Double-tap untuk ke depan",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fgColor.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Surface(
-                onClick = onFlipBack,
-                modifier = Modifier
-                    .height(32.dp)
-                    .testTag("wallet_card_flip_back_${card.id}"),
-                shape = CircleShape,
-                color = fgColor.copy(alpha = 0.16f),
-                contentColor = fgColor
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    onClick = {
+                        if (!isProcessingPhoto) {
+                            cardPhotoLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("wallet_card_photo_button_${card.id}"),
+                    shape = CircleShape,
+                    color = fgColor.copy(alpha = 0.18f),
+                    contentColor = fgColor,
+                    border = BorderStroke(0.8.dp, fgColor.copy(alpha = 0.24f))
                 ) {
-                    Icon(
-                        imageVector = vynceIcon("flip"),
-                        contentDescription = "Flip to front",
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Front",
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = vynceIcon("image"),
+                            contentDescription = "Tambah atau ganti foto kartu",
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = when {
+                                isProcessingPhoto -> "Memuat..."
+                                card.customImagePath.isNotBlank() -> "Ganti foto"
+                                else -> "Tambah foto"
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+                if (card.customImagePath.isNotBlank()) {
+                    Surface(
+                        onClick = { onUpdateCardArtwork(card.id, "") },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("wallet_card_photo_remove_${card.id}"),
+                        shape = CircleShape,
+                        color = fgColor.copy(alpha = 0.18f),
+                        contentColor = fgColor,
+                        border = BorderStroke(0.8.dp, fgColor.copy(alpha = 0.24f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = vynceIcon("delete_outline"),
+                                contentDescription = "Hapus foto kartu",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

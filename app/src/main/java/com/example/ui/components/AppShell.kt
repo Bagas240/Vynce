@@ -15,6 +15,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +53,9 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,7 +63,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -205,6 +215,7 @@ fun AppShell(
 
                 FloatingBottomNavBar(
                     activePage = uiState.activePage,
+                    hapticEnabled = uiState.settings.hapticFeedback,
                     onSelectPage = onSelectPage,
                     onOpenQuickAdd = { onOpenQuickAdd(TransactionKind.INCOME) },
                     modifier = Modifier
@@ -411,35 +422,47 @@ fun StreakFlameBadge(
         )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            days <= 0 -> VynceTheme.colors.surfaceContainer
-                            isDarkFlame -> Color.White.copy(alpha = 0.85f)
-                            isWhiteFlame -> Color.White.copy(alpha = 0.16f)
-                            else -> flameColor.copy(alpha = 0.16f)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = vynceIcon("flame", filled = days > 0),
-                    contentDescription = "Activity streak flame",
-                    tint = flameColor,
-                    modifier = Modifier.size(15.dp)
+            Box(modifier = Modifier.size(28.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                days <= 0 -> VynceTheme.colors.surfaceContainer
+                                isDarkFlame -> Color.White.copy(alpha = 0.85f)
+                                isWhiteFlame -> Color.White.copy(alpha = 0.16f)
+                                else -> flameColor.copy(alpha = 0.18f)
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    StreakFlameCharacter(
+                        days = days,
+                        tier = tier,
+                        modifier = Modifier.size(21.dp),
+                        compact = true,
+                        animate = false
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(VynceTheme.colors.accent)
+                        .border(1.5.dp, VynceTheme.colors.surfaceContainerLowest, CircleShape)
                 )
             }
             Text(
-                text = if (days == 1) "1 day" else "$days days",
+                text = "$days hari",
                 style = MaterialTheme.typography.labelMedium.copy(
-                    fontFeatureSettings = "tnum"
+                    fontFeatureSettings = "tnum",
+                    fontWeight = FontWeight.SemiBold
                 ),
                 color = if (isWhiteFlame) Color.White else MaterialTheme.colorScheme.onSurface
             )
@@ -447,9 +470,18 @@ fun StreakFlameBadge(
     }
 }
 
+private fun slotIndexToPage(slotIndex: Int): PageId? = when (slotIndex) {
+    0 -> PageId.DASHBOARD
+    1 -> PageId.WALLET
+    3 -> PageId.DEBTS
+    4 -> PageId.SAVINGS
+    else -> null
+}
+
 @Composable
 private fun FloatingBottomNavBar(
     activePage: PageId,
+    hapticEnabled: Boolean,
     onSelectPage: (PageId) -> Unit,
     onOpenQuickAdd: () -> Unit,
     modifier: Modifier = Modifier
@@ -463,33 +495,93 @@ private fun FloatingBottomNavBar(
         else -> -1
     }
 
+    val isDark = VynceTheme.colors.isDark
+    val haptics = LocalHapticFeedback.current
     var rowWidthPx by remember { mutableIntStateOf(0) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubSlotFloat by remember { mutableFloatStateOf(activeSlotIndex.coerceAtLeast(0).toFloat()) }
+    var hoveredPage by remember { mutableStateOf<PageId?>(null) }
+
+    val navBarColor = if (isDark) VynceTheme.colors.surfaceContainerLowest else MaterialTheme.colorScheme.primaryContainer
+    val navBarBorder = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color.White.copy(alpha = 0.14f)
+    val activePillColor = if (isDark) Color(0xFFF2F4F7) else VynceTheme.colors.accent
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 392.dp),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        shadowElevation = 8.dp
+        color = navBarColor,
+        border = BorderStroke(1.dp, navBarBorder),
+        shadowElevation = if (isDark) 6.dp else 8.dp
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 6.dp)
                 .onSizeChanged { rowWidthPx = it.width }
+                .pointerInput(activeSlotIndex, hapticEnabled) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var currentX = down.position.x
+                        val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                            change.consume()
+                            currentX = change.position.x + overSlop
+                        }
+                        if (dragStart != null && rowWidthPx > 0) {
+                            val slotWidthPx = rowWidthPx.toFloat() / 5f
+                            isScrubbing = true
+                            val initialSlot = (currentX / slotWidthPx).toInt().coerceIn(0, 4)
+                            scrubSlotFloat = (currentX / slotWidthPx - 0.5f).coerceIn(0f, 4f)
+                            var lastHovered = slotIndexToPage(initialSlot)
+                            hoveredPage = lastHovered
+
+                            val completed = horizontalDrag(dragStart.id) { change ->
+                                val dx = change.positionChange().x
+                                if (dx != 0f) change.consume()
+                                currentX = change.position.x
+                                scrubSlotFloat = (currentX / slotWidthPx - 0.5f).coerceIn(0f, 4f)
+                                val nearestSlot = (currentX / slotWidthPx).toInt().coerceIn(0, 4)
+                                val nextHovered = slotIndexToPage(nearestSlot)
+                                if (nextHovered != lastHovered) {
+                                    lastHovered = nextHovered
+                                    hoveredPage = nextHovered
+                                    if (hapticEnabled && nextHovered != null) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            }
+
+                            val commitPage = lastHovered
+                            isScrubbing = false
+                            hoveredPage = null
+                            if (completed && commitPage != null && commitPage != activePage) {
+                                onSelectPage(commitPage)
+                            }
+                        }
+                    }
+                }
         ) {
             val slotWidth = maxWidth / 5f
-            val showIndicator = activeSlotIndex >= 0
-            val targetXPx = if (showIndicator) (rowWidthPx.toFloat() / 5f) * activeSlotIndex else 0f
-            val indicatorXPx = animateFloatAsState(
+            val showIndicator = isScrubbing || activeSlotIndex >= 0
+            val slotWidthPx = rowWidthPx.toFloat() / 5f
+            val targetXPx = when {
+                isScrubbing -> scrubSlotFloat.coerceIn(0f, 4f) * slotWidthPx
+                activeSlotIndex >= 0 -> activeSlotIndex * slotWidthPx
+                else -> 0f
+            }
+            val animatedXPx = animateFloatAsState(
                 targetValue = targetXPx,
                 animationSpec = spring(
-                    dampingRatio = 0.74f,
-                    stiffness = Spring.StiffnessMediumLow
+                    dampingRatio = if (isScrubbing) 0.92f else 0.78f,
+                    stiffness = if (isScrubbing) Spring.StiffnessHigh else Spring.StiffnessMediumLow
                 ),
                 label = "navPillX"
+            )
+            val indicatorScale = animateFloatAsState(
+                targetValue = if (isScrubbing) 1.07f else 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                label = "navPillScale"
             )
             val indicatorAlpha = animateFloatAsState(
                 targetValue = if (showIndicator) 1f else 0f,
@@ -497,19 +589,23 @@ private fun FloatingBottomNavBar(
                 label = "navPillAlpha"
             )
 
-            // Smooth GPU-accelerated sliding active pill behind the selected tab
+            // Smooth GPU-accelerated sliding active pill behind the selected/hovered tab
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = indicatorXPx.value
+                        translationX = if (isScrubbing) targetXPx else animatedXPx.value
+                        val s = indicatorScale.value
+                        scaleX = s
+                        scaleY = s
                         alpha = indicatorAlpha.value
                     }
                     .width(slotWidth)
                     .height(48.dp)
                     .clip(CircleShape)
-                    .background(VynceTheme.colors.accent)
+                    .background(activePillColor)
             )
 
+            val previewPage = if (isScrubbing) (hoveredPage ?: activePage) else activePage
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -517,7 +613,8 @@ private fun FloatingBottomNavBar(
                 MOBILE_NAV_ITEMS.take(2).forEach { item ->
                     BottomNavItem(
                         item = item,
-                        selected = activePage == item.id,
+                        selected = previewPage == item.id,
+                        isDarkNav = isDark,
                         onClick = { onSelectPage(item.id) },
                         modifier = Modifier.weight(1f)
                     )
@@ -553,7 +650,8 @@ private fun FloatingBottomNavBar(
                 MOBILE_NAV_ITEMS.drop(2).forEach { item ->
                     BottomNavItem(
                         item = item,
-                        selected = activePage == item.id,
+                        selected = previewPage == item.id,
+                        isDarkNav = isDark,
                         onClick = { onSelectPage(item.id) },
                         modifier = Modifier.weight(1f)
                     )
@@ -567,27 +665,30 @@ private fun FloatingBottomNavBar(
 private fun BottomNavItem(
     item: NavEntry,
     selected: Boolean,
+    isDarkNav: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val selectedTint = if (isDarkNav) Color(0xFF14161A) else VynceTheme.colors.onAccent
+    val unselectedTint = if (isDarkNav) MaterialTheme.colorScheme.onSurfaceVariant else VynceTheme.colors.heroSubtext
     val contentColor by animateColorAsState(
-        targetValue = if (selected) VynceTheme.colors.onAccent else VynceTheme.colors.heroSubtext,
+        targetValue = if (selected) selectedTint else unselectedTint,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "navItemColor"
     )
     val iconScale = animateFloatAsState(
         targetValue = if (selected) 1.12f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
         label = "navIconScale"
     )
     val iconKickTilt = remember { Animatable(0f) }
     LaunchedEffect(selected) {
         if (selected) {
-            iconKickTilt.snapTo(-14f)
+            iconKickTilt.snapTo(-12f)
             iconKickTilt.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium)
+                animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium)
             )
         } else {
             iconKickTilt.snapTo(0f)

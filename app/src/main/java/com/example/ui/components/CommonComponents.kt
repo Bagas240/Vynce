@@ -236,14 +236,23 @@ fun VynceHeroCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val isDark = VynceTheme.colors.isDark
     val base = VynceTheme.colors.heroContainer
-    val heroBrush = remember(base) {
+    val heroBrush = remember(base, isDark) {
         Brush.linearGradient(
-            colors = listOf(
-                lerp(base, Color.White, 0.10f),
-                base,
-                lerp(base, Color(0xFF0A2B52), 0.08f)
-            )
+            colors = if (isDark) {
+                listOf(
+                    lerp(base, Color(0xFF284D76), 0.25f),
+                    base,
+                    lerp(base, Color(0xFF112134), 0.35f)
+                )
+            } else {
+                listOf(
+                    lerp(base, Color.White, 0.10f),
+                    base,
+                    lerp(base, Color(0xFF0A2B52), 0.08f)
+                )
+            }
         )
     }
     Surface(
@@ -253,7 +262,7 @@ fun VynceHeroCard(
         contentColor = VynceTheme.colors.onHeroContainer,
         border = BorderStroke(
             1.dp,
-            if (VynceTheme.colors.isDark) Color.White.copy(alpha = 0.16f)
+            if (isDark) MaterialTheme.colorScheme.outlineVariant
             else Color.White.copy(alpha = 0.24f)
         )
     ) {

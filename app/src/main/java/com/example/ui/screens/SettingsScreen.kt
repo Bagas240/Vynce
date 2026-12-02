@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.CardArtworkStore
 import com.example.data.ProfileAvatarStore
 import com.example.data.rememberProfileAvatar
 import com.example.model.CurrencyCode
@@ -222,7 +223,7 @@ fun SettingsScreen(
                                         if (isNotEmpty()) append(" · ")
                                         append(uiState.profile.email)
                                     }
-                                }.ifEmpty { "Encrypted offline vault" }
+                                }.ifEmpty { "@${uiState.profile.username}".takeIf { uiState.profile.username.isNotBlank() } ?: uiState.profile.initials }
                             }
                             Text(
                                 text = subIdentity,
@@ -418,6 +419,7 @@ fun SettingsScreen(
             onEraseAllData = {
                 activeModal = null
                 ProfileAvatarStore.clear(context)
+                CardArtworkStore.clearAll(context)
                 onEraseAllData()
             }
         )
@@ -453,7 +455,6 @@ private fun AccountManagementSection(
             SettingsActionRow(
                 icon = "person",
                 title = "Personal details",
-                subtitle = "Name, recovery username, contact",
                 onClick = onOpenPersonal,
                 tag = "settings_personal_details"
             )
@@ -461,7 +462,7 @@ private fun AccountManagementSection(
             SettingsActionRow(
                 icon = "account_balance",
                 title = "Linked accounts",
-                subtitle = "$bankCount banks & $portfolioCount portfolios connected",
+                subtitle = "$bankCount banks · $portfolioCount portfolios",
                 onClick = onOpenLinked,
                 tag = "settings_linked_accounts"
             )
@@ -498,7 +499,6 @@ private fun NotificationsSection(
             SettingsToggleRow(
                 icon = "notifications_active",
                 title = "Transaction alerts",
-                subtitle = "Instant card & transfer updates",
                 checked = uiState.settings.transactionAlerts,
                 onToggle = onToggleTransactionAlerts,
                 tag = "settings_switch_tx_alerts"
@@ -507,7 +507,6 @@ private fun NotificationsSection(
             SettingsToggleRow(
                 icon = "insights",
                 title = "Weekly digest",
-                subtitle = "Sunday spending & savings recap",
                 checked = uiState.settings.weeklyDigest,
                 onToggle = onToggleWeeklyDigest,
                 tag = "settings_switch_weekly_digest"
@@ -516,7 +515,6 @@ private fun NotificationsSection(
             SettingsToggleRow(
                 icon = "event_repeat",
                 title = "Debt & savings reminders",
-                subtitle = "Due dates and goal milestones",
                 checked = uiState.settings.debtSavingsReminders,
                 onToggle = onToggleDebtSavingsReminders,
                 tag = "settings_switch_reminders"
@@ -545,7 +543,6 @@ private fun DataPrivacySection(
             SettingsToggleRow(
                 icon = "visibility_off",
                 title = "Privacy mode",
-                subtitle = "Mask balances until tapped",
                 checked = uiState.settings.privacyMode,
                 onToggle = onTogglePrivacy,
                 tag = "settings_switch_privacy"
@@ -554,7 +551,6 @@ private fun DataPrivacySection(
             SettingsActionRow(
                 icon = "table_view",
                 title = "Export to Excel & backup",
-                subtitle = "Download .xlsx ledger or encrypted JSON snapshot",
                 onClick = onOpenExport,
                 tag = "settings_export_row"
             )
@@ -572,18 +568,17 @@ private fun DataPrivacySection(
                     tint = VynceTheme.colors.success,
                     modifier = Modifier.size(20.dp)
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Hardware vault encryption",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "AES-256-GCM · 120K PBKDF2 · R8 hardened · Sensitive permissions blocked",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Hardware vault encryption",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Active",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VynceTheme.colors.success
+                )
             }
         }
     }
@@ -624,18 +619,11 @@ private fun AppCustomizationSection(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
-                    Column {
-                        Text(
-                            text = "Theme mode",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Matte daylight & soft navy dark",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Theme mode",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
 
                 Row(
@@ -674,7 +662,6 @@ private fun AppCustomizationSection(
             SettingsToggleRow(
                 icon = "vibration",
                 title = "Haptic feedback",
-                subtitle = "Subtle tap on card stack gestures",
                 checked = uiState.settings.hapticFeedback,
                 onToggle = onToggleHaptics,
                 tag = "settings_switch_haptics"
@@ -705,7 +692,6 @@ private fun AppUpdatesSection(
             SettingsToggleRow(
                 icon = "system_update",
                 title = "GitHub release alerts",
-                subtitle = "Notify inside app when a newer APK is tagged",
                 checked = uiState.settings.autoCheckUpdates,
                 onToggle = { onToggleAutoCheck(!uiState.settings.autoCheckUpdates) },
                 tag = "settings_switch_auto_updates"
@@ -714,7 +700,7 @@ private fun AppUpdatesSection(
             SettingsActionRow(
                 icon = "verified_user",
                 title = "Release source",
-                subtitle = "github.com/${uiState.settings.githubRepo} · v$appVersionName",
+                subtitle = "${uiState.settings.githubRepo} · v$appVersionName",
                 onClick = onEditRepo,
                 tag = "settings_update_repo_row"
             )
@@ -737,7 +723,7 @@ private fun AppUpdatesSection(
 private fun SettingsActionRow(
     icon: String,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit,
     tag: String
 ) {
@@ -767,13 +753,15 @@ private fun SettingsActionRow(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         Icon(
@@ -789,7 +777,7 @@ private fun SettingsActionRow(
 private fun SettingsToggleRow(
     icon: String,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onToggle: () -> Unit,
     tag: String
@@ -818,11 +806,13 @@ private fun SettingsToggleRow(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
         VynceSwitch(

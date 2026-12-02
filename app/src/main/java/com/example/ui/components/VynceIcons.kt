@@ -30,7 +30,9 @@ import androidx.compose.material.icons.outlined.Contactless
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.CurrencyExchange
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventRepeat
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.outlined.FlightTakeoff
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.HomeWork
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LaptopMac
@@ -54,6 +57,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Security
@@ -134,6 +138,10 @@ fun vynceIcon(name: String, filled: Boolean = false): ImageVector {
         "open_in_new" -> Icons.AutoMirrored.Outlined.OpenInNew
         "error_outline" -> Icons.Outlined.ErrorOutline
         "photo_camera" -> Icons.Outlined.PhotoCamera
+        "image" -> Icons.Outlined.Image
+        "download" -> Icons.Outlined.Download
+        "delete_outline" -> Icons.Outlined.DeleteOutline
+        "refresh" -> Icons.Outlined.Refresh
         else -> Icons.Outlined.AccountBalanceWallet
     }
 }

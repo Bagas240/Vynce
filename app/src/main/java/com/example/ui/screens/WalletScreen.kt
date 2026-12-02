@@ -51,7 +51,8 @@ fun WalletScreen(
     uiState: VynceUiState,
     widthSizeClass: WindowWidthSizeClass,
     onOpenQuickAdd: (TransactionKind, String) -> Unit,
-    onAddWalletCard: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String) -> Unit,
+    onAddWalletCard: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String) -> Unit,
+    onUpdateCardArtwork: (String, String) -> Unit,
     onOpenNfcScan: () -> Unit,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
     onToggleFreezeCard: (String) -> Unit,
@@ -306,6 +307,7 @@ fun WalletScreen(
                             onShuffleFrontToBack = ::shuffleFrontToBack,
                             onSwapPositions = ::swapVisiblePositions,
                             onOpenCardActivity = { card -> activityCard = card },
+                            onUpdateCardArtwork = onUpdateCardArtwork,
                             onRequestAddCard = { addModalOpen = true }
                         )
                     }
@@ -356,6 +358,7 @@ fun WalletScreen(
                     onShuffleFrontToBack = ::shuffleFrontToBack,
                     onSwapPositions = ::swapVisiblePositions,
                     onOpenCardActivity = { card -> activityCard = card },
+                    onUpdateCardArtwork = onUpdateCardArtwork,
                     onRequestAddCard = { addModalOpen = true }
                 )
             }
@@ -393,8 +396,8 @@ fun WalletScreen(
             primaryCurrency = uiState.settings.primaryCurrency,
             onSelectPrimaryCurrency = onSelectPrimaryCurrency,
             onDismiss = { addModalOpen = false },
-            onCreate = { type, category, title, balance, number, color, icon, group, currency ->
-                onAddWalletCard(type, category, title, balance, number, color, icon, group, currency)
+            onCreate = { type, category, title, balance, number, color, icon, group, currency, customImagePath ->
+                onAddWalletCard(type, category, title, balance, number, color, icon, group, currency, customImagePath)
                 addModalOpen = false
             }
         )

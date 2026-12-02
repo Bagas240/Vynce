@@ -252,10 +252,84 @@ class VynceCoreTests {
                 repo
             )
         )
+        assertNotNull(
+            GitHubReleaseChecker.sanitizeGitHubAssetUrl(
+                "https://objects.githubusercontent.com/github-production-release-asset/vynce-release.apk"
+            )
+        )
+        assertNull(
+            GitHubReleaseChecker.sanitizeGitHubAssetUrl(
+                "https://malicious.example.com/vynce-release.apk"
+            )
+        )
+
+        val releaseJson = """
+            {
+              "tag_name": "v1.1.1.2",
+              "name": "Vynce v1.1.1.2",
+              "html_url": "https://github.com/Bagas240/hhhhhhhhhhhhhhh/releases/tag/v1.1.1.2",
+              "published_at": "2026-12-02T00:00:00Z",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "app-debug.apk",
+                  "browser_download_url": "https://github.com/Bagas240/hhhhhhhhhhhhhhh/releases/download/v1.1.1.2/app-debug.apk",
+                  "size": 12000000
+                },
+                {
+                  "name": "app-release.apk",
+                  "browser_download_url": "https://github.com/Bagas240/hhhhhhhhhhhhhhh/releases/download/v1.1.1.2/app-release.apk",
+                  "size": 8500000
+                }
+              ]
+            }
+        """.trimIndent()
+        val checkResult = GitHubReleaseChecker.parseReleaseCheckResponse(releaseJson, repo, "1.1.1.1")
+        assertTrue(checkResult is com.example.data.update.UpdateCheckResult.UpdateAvailable)
+        val releaseInfo = (checkResult as com.example.data.update.UpdateCheckResult.UpdateAvailable).release
+        assertEquals("app-release.apk", releaseInfo.apkFileName)
+        assertEquals(8500000L, releaseInfo.apkSizeBytes)
         assertEquals(
             "'=1+1",
             ExcelWorkbookExporter.neutralizeFormula("=1+1")
         )
+    }
+
+    @Test
+    fun cardArtworkTrimmerStripsSolidPaddingAndPreservesFullBleedImages() {
+        val w = 40
+        val h = 30
+        val whiteBg = 0xFFFFFFFF.toInt()
+        val cardBlue = 0xFF1F6ED4.toInt()
+        val padded = IntArray(w * h) { whiteBg }
+        for (y in 6..23) {
+            for (x in 5..34) {
+                padded[y * w + x] = cardBlue
+            }
+        }
+        val trimmed = com.example.data.CardArtworkStore.computeForegroundBoundsAndMask(padded, w, h)
+        assertNotNull(trimmed)
+        assertEquals(5, trimmed!!.left)
+        assertEquals(6, trimmed.top)
+        assertEquals(34, trimmed.right)
+        assertEquals(23, trimmed.bottom)
+
+        // Full-bleed textured card with non-uniform edges should not be trimmed
+        val fullBleed = IntArray(w * h) { idx ->
+            if ((idx % 5) == 0) 0xFF1F6ED4.toInt() else 0xFFE63946.toInt()
+        }
+        assertNull(com.example.data.CardArtworkStore.computeForegroundBoundsAndMask(fullBleed, w, h))
+    }
+
+    @Test
+    fun streakTierProgressionMapsDaysAccurately() {
+        assertEquals(com.example.model.StreakTier.EMBER, com.example.model.StreakTier.fromDays(1))
+        assertEquals(com.example.model.StreakTier.BLAZE, com.example.model.StreakTier.fromDays(3))
+        assertEquals(com.example.model.StreakTier.BLAZE, com.example.model.StreakTier.fromDays(6))
+        assertEquals(com.example.model.StreakTier.PLASMA, com.example.model.StreakTier.fromDays(7))
+        assertEquals(com.example.model.StreakTier.OBSIDIAN, com.example.model.StreakTier.fromDays(14))
+        assertEquals(com.example.model.StreakTier.NOVA, com.example.model.StreakTier.fromDays(30))
     }
 
     @Test

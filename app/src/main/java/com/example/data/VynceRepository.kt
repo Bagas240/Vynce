@@ -37,6 +37,9 @@ import com.example.nfc.EmoneyIssuer
 import com.example.nfc.EmoneyScanResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -66,6 +69,8 @@ class VynceRepository(private val database: VynceDatabase) {
     private val dao = database.vynceDao()
     private val json = Json { prettyPrint = true }
     private val initMutex = Mutex()
+    private val _streakCelebrations = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val streakCelebrations: SharedFlow<Int> = _streakCelebrations.asSharedFlow()
 
     @Volatile
     private var initialized = false
@@ -199,6 +204,7 @@ class VynceRepository(private val database: VynceDatabase) {
                 dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
             }
         }
+        _streakCelebrations.tryEmit(1)
     }
 
     suspend fun verifyPin(pin: String): Boolean {
@@ -208,7 +214,9 @@ class VynceRepository(private val database: VynceDatabase) {
             VaultCrypto.verifyPin(pin, entity.pinHash, entity.pinSalt)
         }
         if (matched) {
-            bumpStreakIfNeeded()
+            bumpStreakIfNeeded()?.let { days ->
+                _streakCelebrations.tryEmit(days)
+            }
         }
         return matched
     }
@@ -239,12 +247,12 @@ class VynceRepository(private val database: VynceDatabase) {
         }
     }
 
-    private suspend fun bumpStreakIfNeeded() {
+    private suspend fun bumpStreakIfNeeded(): Int? {
         val today = LocalDate.now()
         val todayStr = today.toString()
-        val current = dao.getProfileOnce() ?: return
+        val current = dao.getProfileOnce() ?: return null
         val domain = current.toDomain()
-        if (!domain.onboarded) return
+        if (!domain.onboarded) return null
         if (domain.lastActiveDate != todayStr) {
             val lastDate = runCatching { LocalDate.parse(domain.lastActiveDate) }.getOrNull()
             val nextDays = if (lastDate == today.minusDays(1)) {
@@ -258,7 +266,25 @@ class VynceRepository(private val database: VynceDatabase) {
                     lastActiveDate = VaultCrypto.encrypt(todayStr)
                 )
             )
+            val now = System.currentTimeMillis()
+            val dayLabel = if (nextDays == 1) "1 hari" else "$nextDays hari"
+            val milestoneNotif = NotificationItem(
+                id = uniqueId("n_streak", now),
+                title = "Yey, selamat! Streak $dayLabel!",
+                detail = if (nextDays in setOf(3, 6, 7, 14, 30)) {
+                    "Mantap! Api kamu naik level ke tier baru di hari ke-$nextDays."
+                } else {
+                    "Api streak kamu tetap menyala hari ini ($dayLabel berturut-turut)."
+                },
+                time = "Baru saja",
+                read = false,
+                icon = "flame",
+                targetPage = PageId.DASHBOARD
+            )
+            dao.upsertNotification(milestoneNotif.toEntity(createdAt = now))
+            return nextDays
         }
+        return null
     }
 
     suspend fun addTransaction(
@@ -289,7 +315,7 @@ class VynceRepository(private val database: VynceDatabase) {
 
         database.withTransaction {
             val cards = dao.getCardsOnce()
-            val targetCardEntity = cards.firstOrNull { it.id == cardId } ?: cards.firstOrNull() ?: return@withTransaction
+            val targetCardEntity = cards.firstOrNull { it.id == cardId } ?: cards.firstOrNull() ?: return@withTransaction null
             val targetCardDomain = targetCardEntity.toDomain()
             val targetCardTitle = targetCardDomain.title
             val targetCardId = targetCardEntity.id
@@ -327,7 +353,7 @@ class VynceRepository(private val database: VynceDatabase) {
                 dao.upsertNotification(notification.toEntity(createdAt = now))
             }
             bumpStreakIfNeeded()
-        }
+        }?.let { _streakCelebrations.tryEmit(it) }
     }
 
     suspend fun transferBetweenWallets(
@@ -343,8 +369,8 @@ class VynceRepository(private val database: VynceDatabase) {
         val now = System.currentTimeMillis()
         database.withTransaction {
             val cards = dao.getCardsOnce()
-            val fromCardEntity = cards.firstOrNull { it.id == fromCardId } ?: return@withTransaction
-            val toCardEntity = cards.firstOrNull { it.id == toCardId } ?: return@withTransaction
+            val fromCardEntity = cards.firstOrNull { it.id == fromCardId } ?: return@withTransaction null
+            val toCardEntity = cards.firstOrNull { it.id == toCardId } ?: return@withTransaction null
             val fromCard = fromCardEntity.toDomain()
             val toCard = toCardEntity.toDomain()
             val settings = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
@@ -383,7 +409,7 @@ class VynceRepository(private val database: VynceDatabase) {
                 dao.upsertNotification(notification.toEntity(createdAt = now))
             }
             bumpStreakIfNeeded()
-        }
+        }?.let { _streakCelebrations.tryEmit(it) }
     }
 
     suspend fun addWalletCard(
@@ -395,7 +421,8 @@ class VynceRepository(private val database: VynceDatabase) {
         color: CardColorKey,
         icon: String,
         allocationGroup: AllocationGroup,
-        currency: String = "IDR"
+        currency: String = "IDR",
+        customImagePath: String = ""
     ): WalletCard {
         val now = System.currentTimeMillis()
         val safeBalance = if (balance.isFinite()) max(0.0, round2(balance)) else 0.0
@@ -412,14 +439,27 @@ class VynceRepository(private val database: VynceDatabase) {
             color = color,
             icon = icon,
             frozen = false,
-            allocationGroup = allocationGroup
+            allocationGroup = allocationGroup,
+            customImagePath = customImagePath
         )
-        database.withTransaction {
+        val bumpedDays = database.withTransaction {
             val existingCount = dao.getCardCount()
             dao.upsertCard(newCard.toEntity(sortOrder = existingCount))
             bumpStreakIfNeeded()
         }
+        bumpedDays?.let { _streakCelebrations.tryEmit(it) }
         return newCard
+    }
+
+    suspend fun updateWalletCardArtwork(cardId: String, newImagePath: String): String? {
+        return database.withTransaction {
+            val cards = dao.getCardsOnce()
+            val entity = cards.firstOrNull { it.id == cardId } ?: return@withTransaction null
+            val previousPath = VaultCrypto.decrypt(entity.customImagePath)
+            val encodedPath = if (newImagePath.isBlank()) "" else VaultCrypto.encrypt(newImagePath)
+            dao.upsertCard(entity.copy(customImagePath = encodedPath))
+            previousPath.takeIf { it.isNotBlank() && it != newImagePath }
+        }
     }
 
     suspend fun syncNfcEmoneyScan(scanResult: EmoneyScanResult): EmoneySyncOutcome {
@@ -498,7 +538,10 @@ class VynceRepository(private val database: VynceDatabase) {
                 dao.upsertNotification(notification.toEntity(createdAt = now))
             }
 
-            bumpStreakIfNeeded()
+            val bumpedDays = bumpStreakIfNeeded()
+            outcome to bumpedDays
+        }.let { (outcome, bumpedDays) ->
+            bumpedDays?.let { _streakCelebrations.tryEmit(it) }
             outcome
         }
     }
@@ -526,11 +569,11 @@ class VynceRepository(private val database: VynceDatabase) {
         val clean = round2(abs(amount))
         if (!clean.isFinite() || clean <= 0.0) return
         database.withTransaction {
-            val existing = dao.getPotById(potId) ?: return@withTransaction
+            val existing = dao.getPotById(potId) ?: return@withTransaction null
             val nextSaved = round2(existing.saved + clean)
             dao.upsertPot(existing.copy(saved = nextSaved))
             bumpStreakIfNeeded()
-        }
+        }?.let { _streakCelebrations.tryEmit(it) }
     }
 
     suspend fun createPot(
@@ -564,7 +607,7 @@ class VynceRepository(private val database: VynceDatabase) {
         database.withTransaction {
             dao.upsertPot(pot.toEntity(createdAt = now))
             bumpStreakIfNeeded()
-        }
+        }?.let { _streakCelebrations.tryEmit(it) }
     }
 
     suspend fun updatePotAutoSave(potId: String, enabled: Boolean, monthlyAmount: Double) {
@@ -607,7 +650,7 @@ class VynceRepository(private val database: VynceDatabase) {
         database.withTransaction {
             dao.upsertDebt(debt.toEntity(createdAt = now))
             bumpStreakIfNeeded()
-        }
+        }?.let { _streakCelebrations.tryEmit(it) }
     }
 
     suspend fun payDebtInstallment(debtId: String, paymentAmount: Double) {
@@ -615,7 +658,7 @@ class VynceRepository(private val database: VynceDatabase) {
         val cleanPayment = round2(abs(paymentAmount))
         if (!cleanPayment.isFinite() || cleanPayment <= 0.0) return
         database.withTransaction {
-            val existing = dao.getDebtById(debtId) ?: return@withTransaction
+            val existing = dao.getDebtById(debtId) ?: return@withTransaction null
             val nextPaid = min(existing.amount, round2(existing.paidAmount + cleanPayment))
             val isNowSettled = nextPaid >= existing.amount - 0.005
             val nextStatus = if (isNowSettled) {
@@ -632,7 +675,7 @@ class VynceRepository(private val database: VynceDatabase) {
                 )
             )
             bumpStreakIfNeeded()
-        }
+        }?.let { _streakCelebrations.tryEmit(it) }
     }
 
     suspend fun settleDebt(debtId: String) {
@@ -831,7 +874,8 @@ class VynceRepository(private val database: VynceDatabase) {
                 color = if (createdNew) issuerColor else (matched?.color ?: issuerColor),
                 icon = "contactless",
                 frozen = matched?.frozen ?: false,
-                allocationGroup = AllocationGroup.CASH
+                allocationGroup = AllocationGroup.CASH,
+                customImagePath = matched?.customImagePath.orEmpty()
             )
 
             return EmoneySyncOutcome(

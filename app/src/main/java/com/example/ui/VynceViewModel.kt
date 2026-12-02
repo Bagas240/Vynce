@@ -3,11 +3,15 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.CardArtworkStore
 import com.example.data.EmoneySyncOutcome
 import com.example.data.VynceDefaults
 import com.example.data.VynceRepository
 import com.example.data.security.AppIntegrityGuard
 import com.example.data.security.VaultCrypto
+import com.example.data.update.ApkDownloadResult
+import com.example.data.update.GitHubReleaseChecker
+import com.example.data.update.GitHubReleaseInfo
 import com.example.data.update.UpdateCheckResult
 import com.example.model.AllocationGroup
 import com.example.model.AppSettings
@@ -27,6 +31,7 @@ import com.example.model.UserProfile
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
 import com.example.nfc.EmoneyScanResult
+import com.example.ui.components.UpdateDownloadState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -62,7 +68,10 @@ data class VynceUiState(
     val nfcScannerOpen: Boolean = false,
     val nfcScanErrorResult: EmoneyScanResult? = null,
     val lastSyncedEmoneyOutcome: EmoneySyncOutcome? = null,
-    val pinLockoutRemainingSec: Int = 0
+    val pinLockoutRemainingSec: Int = 0,
+    val streakCelebrationDays: Int? = null,
+    val activeUpdateRelease: GitHubReleaseInfo? = null,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle
 ) {
     val unreadCount: Int = notifications.count { !it.read }
 
@@ -134,7 +143,10 @@ class VynceViewModel(
         val nfcScannerOpen: Boolean = false,
         val nfcScanErrorResult: EmoneyScanResult? = null,
         val lastSyncedEmoneyOutcome: EmoneySyncOutcome? = null,
-        val pinLockoutRemainingSec: Int = 0
+        val pinLockoutRemainingSec: Int = 0,
+        val streakCelebrationDays: Int? = null,
+        val activeUpdateRelease: GitHubReleaseInfo? = null,
+        val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle
     )
 
     private val navModalState = MutableStateFlow(NavModalState())
@@ -142,6 +154,7 @@ class VynceViewModel(
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
     private var toastJob: Job? = null
     private var lockoutJob: Job? = null
+    private var downloadJob: Job? = null
 
     val uiState: StateFlow<VynceUiState> = combine(
         repository.stateFlow,
@@ -167,7 +180,10 @@ class VynceViewModel(
             nfcScannerOpen = nav.nfcScannerOpen,
             nfcScanErrorResult = nav.nfcScanErrorResult,
             lastSyncedEmoneyOutcome = nav.lastSyncedEmoneyOutcome,
-            pinLockoutRemainingSec = nav.pinLockoutRemainingSec
+            pinLockoutRemainingSec = nav.pinLockoutRemainingSec,
+            streakCelebrationDays = nav.streakCelebrationDays,
+            activeUpdateRelease = nav.activeUpdateRelease,
+            updateDownloadState = nav.updateDownloadState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -176,6 +192,11 @@ class VynceViewModel(
     )
 
     init {
+        viewModelScope.launch {
+            repository.streakCelebrations.collect { days ->
+                navModalState.value = navModalState.value.copy(streakCelebrationDays = days)
+            }
+        }
         viewModelScope.launch {
             repository.ensureInitialized()
             val persisted = repository.stateFlow.first()
@@ -276,7 +297,13 @@ class VynceViewModel(
 
     private fun triggerAutoUpdateCheckIfDue() {
         viewModelScope.launch {
-            repository.checkForGitHubUpdates(currentVersion = appVersionName, manual = false)
+            val result = repository.checkForGitHubUpdates(currentVersion = appVersionName, manual = false)
+            if (result is UpdateCheckResult.UpdateAvailable) {
+                navModalState.value = navModalState.value.copy(
+                    activeUpdateRelease = result.release,
+                    updateDownloadState = UpdateDownloadState.Idle
+                )
+            }
         }
     }
 
@@ -291,8 +318,10 @@ class VynceViewModel(
             navModalState.value = navModalState.value.copy(isCheckingUpdates = false)
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
-                    navModalState.value = navModalState.value.copy(notificationsOpen = true)
-                    showToast("Update ${result.release.tagName} available.")
+                    navModalState.value = navModalState.value.copy(
+                        activeUpdateRelease = result.release,
+                        updateDownloadState = UpdateDownloadState.Idle
+                    )
                 }
                 is UpdateCheckResult.UpToDate -> {
                     showToast("Vynce v$appVersionName is up to date.")
@@ -302,6 +331,63 @@ class VynceViewModel(
                 }
             }
         }
+    }
+
+    fun startInAppUpdateInstall(
+        cacheDir: File,
+        onReadyToInstall: (File) -> Unit
+    ) {
+        val release = navModalState.value.activeUpdateRelease ?: return
+        val apkUrl = release.apkDownloadUrl ?: return
+        if (downloadJob?.isActive == true) return
+
+        downloadJob = viewModelScope.launch {
+            navModalState.value = navModalState.value.copy(
+                updateDownloadState = UpdateDownloadState.Downloading(
+                    downloadedBytes = 0L,
+                    totalBytes = release.apkSizeBytes
+                )
+            )
+            val targetDir = File(cacheDir, "updates")
+            val fileName = release.apkFileName ?: "vynce-${release.tagName}.apk"
+            when (
+                val res = GitHubReleaseChecker.downloadApkWithProgress(
+                    downloadUrl = apkUrl,
+                    targetDir = targetDir,
+                    fileName = fileName,
+                    expectedSizeBytes = release.apkSizeBytes,
+                    onProgress = { downloaded, total ->
+                        navModalState.value = navModalState.value.copy(
+                            updateDownloadState = UpdateDownloadState.Downloading(downloaded, total)
+                        )
+                    }
+                )
+            ) {
+                is ApkDownloadResult.Success -> {
+                    navModalState.value = navModalState.value.copy(
+                        updateDownloadState = UpdateDownloadState.ReadyToInstall(res.apkFile.absolutePath)
+                    )
+                    onReadyToInstall(res.apkFile)
+                }
+                is ApkDownloadResult.Failure -> {
+                    navModalState.value = navModalState.value.copy(
+                        updateDownloadState = UpdateDownloadState.Failed(res.reason)
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdatePopup() {
+        downloadJob?.cancel()
+        navModalState.value = navModalState.value.copy(
+            activeUpdateRelease = null,
+            updateDownloadState = UpdateDownloadState.Idle
+        )
+    }
+
+    fun dismissStreakCelebration() {
+        navModalState.value = navModalState.value.copy(streakCelebrationDays = null)
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) {
@@ -321,6 +407,7 @@ class VynceViewModel(
 
     fun lockSession() {
         VaultCrypto.clearSessionCache()
+        downloadJob?.cancel()
         navModalState.value = navModalState.value.copy(
             authStage = AuthStage.PIN_LOCK,
             activePage = PageId.DASHBOARD,
@@ -330,7 +417,10 @@ class VynceViewModel(
             streakOpen = false,
             nfcScannerOpen = false,
             nfcScanErrorResult = null,
-            lastSyncedEmoneyOutcome = null
+            lastSyncedEmoneyOutcome = null,
+            streakCelebrationDays = null,
+            activeUpdateRelease = null,
+            updateDownloadState = UpdateDownloadState.Idle
         )
         refreshPinCooldownTicker()
     }
@@ -340,6 +430,7 @@ class VynceViewModel(
             AppIntegrityGuard.resetPinRateLimit()
             lockoutJob?.cancel()
             toastJob?.cancel()
+            downloadJob?.cancel()
             _toastMessage.value = null
             repository.eraseAllData()
             navModalState.value = NavModalState(authStage = AuthStage.ONBOARDING)
@@ -418,6 +509,7 @@ class VynceViewModel(
         icon: String,
         allocationGroup: AllocationGroup,
         currency: String = "IDR",
+        customImagePath: String = "",
         onCreated: (WalletCard) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -430,9 +522,20 @@ class VynceViewModel(
                 color = color,
                 icon = icon,
                 allocationGroup = allocationGroup,
-                currency = currency
+                currency = currency,
+                customImagePath = customImagePath
             )
             onCreated(card)
+        }
+    }
+
+    fun updateWalletCardArtwork(cardId: String, newImagePath: String) {
+        viewModelScope.launch {
+            val replacedPath = repository.updateWalletCardArtwork(cardId, newImagePath)
+            if (!replacedPath.isNullOrBlank()) {
+                CardArtworkStore.deletePath(replacedPath)
+            }
+            showToast(if (newImagePath.isBlank()) "Foto kartu dihapus." else "Foto kartu diperbarui.")
         }
     }
 

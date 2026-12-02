@@ -71,7 +71,8 @@ data class WalletCard(
     val color: CardColorKey,
     val icon: String,
     val frozen: Boolean,
-    val allocationGroup: AllocationGroup
+    val allocationGroup: AllocationGroup,
+    val customImagePath: String = ""
 )
 
 @Serializable

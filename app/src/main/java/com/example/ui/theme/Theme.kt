@@ -122,9 +122,9 @@ private val LightExtendedColors = VynceExtendedColors(
 private val DarkExtendedColors = VynceExtendedColors(
     accent = AccentBlueDark,
     onAccent = OnAccentBlueDark,
-    heroContainer = DarkCardForest,
-    onHeroContainer = DarkOnCardForest,
-    heroSubtext = Color(0xFFDCEBFF),
+    heroContainer = DarkPrimaryContainer,
+    onHeroContainer = DarkOnPrimaryContainer,
+    heroSubtext = Color(0xFFB7C5D6),
     success = SuccessDark,
     onSuccess = OnSuccess,
     cardForest = DarkCardForest,
@@ -165,7 +165,7 @@ private val LightBackgroundBrush = Brush.verticalGradient(
 )
 
 private val DarkBackgroundBrush = Brush.verticalGradient(
-    colors = listOf(DarkBackground, DarkBackgroundMid, DarkBackgroundGradientBottom)
+    colors = listOf(Color(0xFF172233), DarkBackground, DarkBackgroundGradientBottom)
 )
 
 object VynceTheme {
@@ -174,7 +174,7 @@ object VynceTheme {
         @ReadOnlyComposable
         get() = LocalVynceColors.current
 
-    // Background ONLY: flat solid in Light mode; calm slate-navy vertical transition in Dark mode
+    // Calm matte charcoal in Dark mode, crisp daylight paper in Light mode
     val backgroundBrush: Brush
         @Composable
         @ReadOnlyComposable

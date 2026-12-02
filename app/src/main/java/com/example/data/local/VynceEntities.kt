@@ -37,7 +37,8 @@ data class WalletCardEntity(
     val color: String,
     val icon: String,
     val frozen: Boolean,
-    val allocationGroup: String
+    val allocationGroup: String,
+    val customImagePath: String = ""
 )
 
 @Entity(tableName = "transactions")
@@ -143,7 +144,8 @@ fun WalletCardEntity.toDomain() = WalletCard(
     color = CardColorKey.fromKey(color),
     icon = icon,
     frozen = frozen,
-    allocationGroup = AllocationGroup.fromValue(allocationGroup)
+    allocationGroup = AllocationGroup.fromValue(allocationGroup),
+    customImagePath = VaultCrypto.decrypt(customImagePath)
 )
 
 fun WalletCard.toEntity(sortOrder: Int) = WalletCardEntity(
@@ -160,7 +162,8 @@ fun WalletCard.toEntity(sortOrder: Int) = WalletCardEntity(
     color = color.key,
     icon = icon,
     frozen = frozen,
-    allocationGroup = allocationGroup.value
+    allocationGroup = allocationGroup.value,
+    customImagePath = if (customImagePath.isBlank()) "" else VaultCrypto.encrypt(customImagePath)
 )
 
 fun TransactionEntity.toDomain() = TransactionItem(

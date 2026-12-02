@@ -1,9 +1,13 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,15 +41,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.CardArtworkStore
+import com.example.data.rememberCardArtwork
 import com.example.model.AllocationGroup
 import com.example.model.CardColorKey
 import com.example.model.CurrencyCode
@@ -62,6 +71,7 @@ import com.example.ui.components.vynceIcon
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 import com.example.ui.theme.containerAndContentColors
+import kotlinx.coroutines.launch
 import kotlin.math.min
 
 private val WALLET_KIND_ROWS = listOf(
@@ -85,6 +95,7 @@ internal fun SelectedCardDetailsCard(
     onOpenActivity: () -> Unit,
     onOpenNfcScan: () -> Unit
 ) {
+
     val displayBalance = if (card.currency == "EUR") {
         uiState.formatMoney(card.balance, currencyOverride = "EUR")
     } else {
@@ -531,8 +542,10 @@ internal fun AddWalletCardSheet(
     primaryCurrency: CurrencyCode,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
     onDismiss: () -> Unit,
-    onCreate: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String) -> Unit
+    onCreate: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var assetKind by remember { mutableStateOf("card") }
     var nameText by remember { mutableStateOf("") }
     var valueText by remember { mutableStateOf("") }
@@ -540,6 +553,27 @@ internal fun AddWalletCardSheet(
         mutableStateOf(if (primaryCurrency == CurrencyCode.USD) CurrencyCode.USD else CurrencyCode.IDR)
     }
     var selectedColor by remember { mutableStateOf(CardColorKey.CARD_MINT) }
+    var customImagePath by remember { mutableStateOf("") }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+
+    val cardPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingPhoto = true
+                val savedPath = CardArtworkStore.saveFromUri(context, uri)
+                isProcessingPhoto = false
+                if (!savedPath.isNullOrBlank()) {
+                    if (customImagePath.isNotBlank() && customImagePath != savedPath) {
+                        CardArtworkStore.deletePath(customImagePath)
+                    }
+                    customImagePath = savedPath
+                }
+            }
+        }
+    }
+    val previewBitmap = rememberCardArtwork(customImagePath)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -713,6 +747,92 @@ internal fun AddWalletCardSheet(
                 }
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Foto desain kartu (opsional)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (previewBitmap != null) {
+                        Image(
+                            bitmap = previewBitmap,
+                            contentDescription = "Preview foto kartu",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(width = 72.dp, height = 46.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            if (!isProcessingPhoto) {
+                                cardPhotoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("add_wallet_photo_button"),
+                        shape = CircleShape,
+                        color = VynceTheme.colors.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = vynceIcon("image"),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = when {
+                                    isProcessingPhoto -> "Menyesuaikan..."
+                                    previewBitmap != null -> "Ganti foto"
+                                    else -> "Pilih foto dari galeri"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    if (customImagePath.isNotBlank()) {
+                        Surface(
+                            onClick = {
+                                CardArtworkStore.deletePath(customImagePath)
+                                customImagePath = ""
+                            },
+                            modifier = Modifier.height(44.dp),
+                            shape = CircleShape,
+                            color = VynceTheme.colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = vynceIcon("delete_outline"),
+                                    contentDescription = "Hapus foto",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             val parsedBalance = remember(valueText, inputCurrency) {
                 parseMoneyInput(valueText, inputCurrency)
             }
@@ -720,7 +840,7 @@ internal fun AddWalletCardSheet(
                 text = "Add to wallet stack",
                 containerColor = VynceTheme.colors.accent,
                 contentColor = VynceTheme.colors.onAccent,
-                enabled = nameText.isNotBlank() && parsedBalance != null && parsedBalance >= 0.0,
+                enabled = nameText.isNotBlank() && parsedBalance != null && parsedBalance >= 0.0 && !isProcessingPhoto,
                 onClick = {
                     val valNum = parsedBalance ?: return@VyncePrimaryButton
                     val balanceUsdBase = inputCurrency.toUsdBase(valNum)
@@ -752,7 +872,8 @@ internal fun AddWalletCardSheet(
                         selectedColor,
                         icon,
                         group,
-                        inputCurrency.name
+                        inputCurrency.name,
+                        customImagePath
                     )
                 },
                 modifier = Modifier.testTag("add_wallet_submit_button")
