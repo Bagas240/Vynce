@@ -31,7 +31,8 @@ data class EmoneyScanResult(
     val techSummary: String,
     val balanceIdr: Long?,
     val lastTransactions: List<EmoneyTxRecord>,
-    val statusNote: String
+    val statusNote: String,
+    val connectionLost: Boolean = false
 )
 
 object EmoneyNfcReader {
@@ -166,7 +167,8 @@ object EmoneyNfcReader {
                 techSummary = techSummary,
                 balanceIdr = null,
                 lastTransactions = emptyList(),
-                statusNote = "Koneksi NFC terputus sebelum pembacaan selesai. Tempelkan kartu sedikit lebih lama di belakang HP."
+                statusNote = "Koneksi NFC terputus sebelum pembacaan selesai. Tempelkan kartu sedikit lebih lama di belakang HP.",
+                connectionLost = true
             )
         } catch (_: SecurityException) {
             EmoneyScanResult(
@@ -340,7 +342,8 @@ object EmoneyNfcReader {
                 techSummary = techSummary,
                 balanceIdr = null,
                 lastTransactions = emptyList(),
-                statusNote = "Koneksi NFC FeliCa terputus. Tempelkan kartu sedikit lebih lama."
+                statusNote = "Koneksi NFC FeliCa terputus. Tempelkan kartu sedikit lebih lama.",
+                connectionLost = true
             )
         } finally {
             runCatching { nfcF.close() }
