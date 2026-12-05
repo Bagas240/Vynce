@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,7 +57,8 @@ fun DashboardScreen(
     onNavigate: (PageId) -> Unit,
     onOpenQuickAdd: (TransactionKind) -> Unit,
     onOpenTransfer: () -> Unit,
-    onTogglePrivacy: () -> Unit
+    onTogglePrivacy: () -> Unit,
+    onSelectTransaction: (TransactionItem) -> Unit
 ) {
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
     val bottomPad = if (isExpanded) 24.dp else 112.dp
@@ -101,6 +103,7 @@ fun DashboardScreen(
                             uiState = uiState,
                             transactions = recentTransactions,
                             onSeeInsights = { onNavigate(PageId.ANALYTICS) },
+                            onSelectTransaction = onSelectTransaction,
                             modifier = Modifier.vynceStaggeredReveal(2)
                         )
                     }
@@ -129,6 +132,7 @@ fun DashboardScreen(
                     uiState = uiState,
                     transactions = recentTransactions,
                     onSeeInsights = { onNavigate(PageId.ANALYTICS) },
+                    onSelectTransaction = onSelectTransaction,
                     modifier = Modifier.vynceStaggeredReveal(2)
                 )
             }
@@ -536,6 +540,7 @@ private fun RecentTransactionsSection(
     uiState: VynceUiState,
     transactions: List<TransactionItem>,
     onSeeInsights: () -> Unit,
+    onSelectTransaction: (TransactionItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -549,15 +554,39 @@ private fun RecentTransactionsSection(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            TextButton(
+            val insightsInteraction = remember { MutableInteractionSource() }
+            Surface(
                 onClick = onSeeInsights,
-                modifier = Modifier.testTag("dashboard_see_insights_button")
+                interactionSource = insightsInteraction,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .iosPressScale(insightsInteraction, 0.95f)
+                    .testTag("dashboard_see_insights_button"),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
             ) {
-                Text(
-                    text = "See insights",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = vynceIcon("insights"),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "See insights",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Icon(
+                        imageVector = vynceIcon("chevron_right"),
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
 
@@ -585,6 +614,7 @@ private fun RecentTransactionsSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable { onSelectTransaction(tx) }
                             .padding(16.dp)
                             .testTag("transaction_row_${tx.id}"),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -632,25 +662,36 @@ private fun RecentTransactionsSection(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = if (isTransfer) {
-                                "⇄ ${uiState.formatMoney(tx.amount)}"
-                            } else {
-                                uiState.formatMoney(
-                                    if (isIncome) tx.amount else -tx.amount,
-                                    signed = true
-                                )
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = when {
-                                isIncome -> VynceTheme.colors.success
-                                isTransfer -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isTransfer) {
+                                    "⇄ ${uiState.formatMoney(tx.amount)}"
+                                } else {
+                                    uiState.formatMoney(
+                                        if (isIncome) tx.amount else -tx.amount,
+                                        signed = true
+                                    )
+                                },
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = when {
+                                    isIncome -> VynceTheme.colors.success
+                                    isTransfer -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                            Icon(
+                                imageVector = vynceIcon("chevron_right"),
+                                contentDescription = "Lihat detail transaksi",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                     if (index < transactions.lastIndex) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

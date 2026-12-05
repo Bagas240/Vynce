@@ -32,13 +32,82 @@ import kotlin.math.roundToInt
  */
 object CardArtworkStore {
     private const val DIR_NAME = "card_artwork"
-    private const val MAX_DIMENSION_PX = 960
+    private const val MAX_DIMENSION_PX = 1280
+    private const val CARD_OUTPUT_WIDTH_PX = 960
+    private const val CARD_OUTPUT_HEIGHT_PX = 600
     private const val MAX_CACHED_BITMAPS = 14
+
+    internal data class CropBounds(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int
+    )
 
     private val bitmapCache = object : LruCache<String, ImageBitmap>(MAX_CACHED_BITMAPS) {}
 
     private fun artworkDir(context: Context): File =
         File(context.applicationContext.filesDir, DIR_NAME)
+
+    suspend fun decodePreviewFromUri(
+        context: Context,
+        uri: Uri,
+        autoTrimBorder: Boolean = true
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val decoded = decodeScaledBitmapFromUri(appContext, uri, MAX_DIMENSION_PX) ?: return@withContext null
+        if (!autoTrimBorder) return@withContext decoded
+        val trimmed = trimAndFitCardBitmap(decoded)
+        if (trimmed !== decoded) {
+            decoded.recycle()
+        }
+        trimmed
+    }
+
+    suspend fun saveCroppedBitmap(
+        context: Context,
+        source: Bitmap,
+        zoom: Float,
+        panX: Float,
+        panY: Float,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int
+    ): String? = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        runCatching {
+            val cropBounds = computeCropBounds(
+                imageWidth = source.width,
+                imageHeight = source.height,
+                zoom = zoom,
+                panX = panX,
+                panY = panY,
+                viewportWidthPx = viewportWidthPx,
+                viewportHeightPx = viewportHeightPx
+            )
+            val cropRect = android.graphics.Rect(
+                cropBounds.left,
+                cropBounds.top,
+                cropBounds.right,
+                cropBounds.bottom
+            )
+            val output = Bitmap.createBitmap(
+                CARD_OUTPUT_WIDTH_PX,
+                CARD_OUTPUT_HEIGHT_PX,
+                Bitmap.Config.ARGB_8888
+            )
+            val canvas = android.graphics.Canvas(output)
+            val paint = android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG
+            )
+            canvas.drawBitmap(
+                source,
+                cropRect,
+                android.graphics.Rect(0, 0, CARD_OUTPUT_WIDTH_PX, CARD_OUTPUT_HEIGHT_PX),
+                paint
+            )
+            persistCardBitmap(appContext, output)
+        }.getOrNull()
+    }
 
     suspend fun saveFromUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
@@ -50,21 +119,59 @@ object CardArtworkStore {
             if (processed !== scaled) {
                 scaled.recycle()
             }
-
-            val dir = artworkDir(appContext)
-            if (!dir.exists()) {
-                dir.mkdirs()
-            }
-            val fileName = "card_${UUID.randomUUID().toString().take(12)}.png"
-            val targetFile = File(dir, fileName)
-            FileOutputStream(targetFile).use { out ->
-                processed.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
-
-            val path = targetFile.absolutePath
-            bitmapCache.put(path, processed.asImageBitmap())
-            path
+            persistCardBitmap(appContext, processed)
         }.getOrNull()
+    }
+
+    private fun persistCardBitmap(appContext: Context, bitmap: Bitmap): String {
+        val dir = artworkDir(appContext)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        val fileName = "card_${UUID.randomUUID().toString().take(12)}.png"
+        val targetFile = File(dir, fileName)
+        FileOutputStream(targetFile).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        val path = targetFile.absolutePath
+        bitmapCache.put(path, bitmap.asImageBitmap())
+        return path
+    }
+
+    internal fun computeCropBounds(
+        imageWidth: Int,
+        imageHeight: Int,
+        zoom: Float,
+        panX: Float,
+        panY: Float,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int
+    ): CropBounds {
+        val safeW = imageWidth.coerceAtLeast(1)
+        val safeH = imageHeight.coerceAtLeast(1)
+        val vw = viewportWidthPx.coerceAtLeast(1).toFloat()
+        val vh = viewportHeightPx.coerceAtLeast(1).toFloat()
+        val safeZoom = zoom.coerceIn(1f, 6f)
+        val baseScale = max(vw / safeW.toFloat(), vh / safeH.toFloat())
+        val totalScale = baseScale * safeZoom
+
+        val halfOverflowX = ((safeW * totalScale) - vw).coerceAtLeast(0f) / 2f
+        val halfOverflowY = ((safeH * totalScale) - vh).coerceAtLeast(0f) / 2f
+        val clampedPanX = panX.coerceIn(-halfOverflowX, halfOverflowX)
+        val clampedPanY = panY.coerceIn(-halfOverflowY, halfOverflowY)
+
+        val cropWF = (vw / totalScale).coerceIn(1f, safeW.toFloat())
+        val cropHF = (vh / totalScale).coerceIn(1f, safeH.toFloat())
+        val leftF = (safeW / 2f + (-vw / 2f - clampedPanX) / totalScale)
+            .coerceIn(0f, (safeW - cropWF).coerceAtLeast(0f))
+        val topF = (safeH / 2f + (-vh / 2f - clampedPanY) / totalScale)
+            .coerceIn(0f, (safeH - cropHF).coerceAtLeast(0f))
+
+        val left = leftF.roundToInt().coerceIn(0, (safeW - 1).coerceAtLeast(0))
+        val top = topF.roundToInt().coerceIn(0, (safeH - 1).coerceAtLeast(0))
+        val right = (leftF + cropWF).roundToInt().coerceIn(left + 1, safeW)
+        val bottom = (topF + cropHF).roundToInt().coerceIn(top + 1, safeH)
+        return CropBounds(left, top, right, bottom)
     }
 
     private fun decodeScaledBitmapFromUri(

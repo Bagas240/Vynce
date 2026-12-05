@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,6 +73,7 @@ import com.example.model.TransactionItem
 import com.example.model.TransactionKind
 import com.example.model.WalletCard
 import com.example.ui.VynceUiState
+import com.example.ui.components.CardPhotoCropModal
 import com.example.ui.components.VyncePrimaryButton
 import com.example.ui.components.VynceSurfaceCard
 import com.example.ui.components.iosPressScale
@@ -724,23 +726,65 @@ private fun WalletCardBackFace(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isProcessingPhoto by remember(card.id) { mutableStateOf(false) }
+    var pendingCropBitmap by remember(card.id) { mutableStateOf<Bitmap?>(null) }
     val cardPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
                 isProcessingPhoto = true
-                val savedPath = CardArtworkStore.saveFromUri(context, uri)
+                val decoded = CardArtworkStore.decodePreviewFromUri(context, uri)
                 isProcessingPhoto = false
-                if (!savedPath.isNullOrBlank()) {
-                    onUpdateCardArtwork(card.id, savedPath)
-                    onShowToast("Foto kartu berhasil diperbarui.")
+                if (decoded != null) {
+                    val prev = pendingCropBitmap
+                    pendingCropBitmap = decoded
+                    if (prev != null && prev !== decoded && !prev.isRecycled) {
+                        prev.recycle()
+                    }
                 } else {
                     onShowToast("Foto kartu gagal dimuat. Coba pilih gambar lain.")
                 }
             }
         }
     }
+
+    CardPhotoCropModal(
+        sourceBitmap = pendingCropBitmap,
+        isSaving = isProcessingPhoto,
+        onCancel = {
+            val toRecycle = pendingCropBitmap
+            pendingCropBitmap = null
+            if (toRecycle != null && !toRecycle.isRecycled) {
+                toRecycle.recycle()
+            }
+        },
+        onConfirmCrop = { zoom, panX, panY, vw, vh ->
+            val targetBitmap = pendingCropBitmap ?: return@CardPhotoCropModal
+            scope.launch {
+                isProcessingPhoto = true
+                val savedPath = CardArtworkStore.saveCroppedBitmap(
+                    context = context,
+                    source = targetBitmap,
+                    zoom = zoom,
+                    panX = panX,
+                    panY = panY,
+                    viewportWidthPx = vw,
+                    viewportHeightPx = vh
+                )
+                isProcessingPhoto = false
+                pendingCropBitmap = null
+                if (!targetBitmap.isRecycled) {
+                    targetBitmap.recycle()
+                }
+                if (!savedPath.isNullOrBlank()) {
+                    onUpdateCardArtwork(card.id, savedPath)
+                    onShowToast("Foto kartu berhasil diperbarui.")
+                } else {
+                    onShowToast("Foto kartu gagal disimpan. Coba pilih gambar lain.")
+                }
+            }
+        }
+    )
 
     val totalFlow = (summary.inflow + summary.outflow).takeIf { it > 0.0 } ?: 1.0
     val inflowShare = (summary.inflow / totalFlow).toFloat().coerceIn(0.08f, 0.92f)

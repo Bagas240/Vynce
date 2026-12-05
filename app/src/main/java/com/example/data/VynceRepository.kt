@@ -52,7 +52,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.text.NumberFormat
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
@@ -382,8 +385,9 @@ class VynceRepository(private val database: VynceDatabase) {
                 category = category,
                 cardId = targetCardId,
                 icon = icon,
-                timestamp = "Just now",
-                customCategory = cleanCustom
+                timestamp = formatShortTxTimestamp(now),
+                customCategory = cleanCustom,
+                createdAtMillis = now
             )
 
             val settings = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
@@ -440,7 +444,8 @@ class VynceRepository(private val database: VynceDatabase) {
                 cardId = fromCard.id,
                 toCardId = toCard.id,
                 icon = "swap_horiz",
-                timestamp = "Just now"
+                timestamp = formatShortTxTimestamp(now),
+                createdAtMillis = now
             )
 
             val nextFrom = max(0.0, round2(fromCardEntity.balance - cleanAmount))
@@ -464,6 +469,117 @@ class VynceRepository(private val database: VynceDatabase) {
             }
             bumpStreakIfNeeded()
         }?.let { _streakCelebrations.tryEmit(it) }
+    }
+
+    suspend fun updateTransaction(
+        txId: String,
+        kind: TransactionKind,
+        amount: Double,
+        title: String,
+        category: SpendingCategory,
+        cardId: String,
+        toCardId: String?,
+        customCategory: String?
+    ): Boolean {
+        if (!amount.isFinite()) return false
+        val cleanAmount = round2(abs(amount))
+        if (!cleanAmount.isFinite() || cleanAmount <= 0.0) return false
+        if (kind == TransactionKind.TRANSFER && (toCardId.isNullOrBlank() || cardId == toCardId)) return false
+
+        val now = System.currentTimeMillis()
+        return database.withTransaction {
+            val existingEntity = dao.getTransactionById(txId) ?: return@withTransaction false
+            val existingDomain = existingEntity.toDomain()
+            if (!existingDomain.isEditableAt(now)) {
+                return@withTransaction false
+            }
+
+            val cardEntities = dao.getCardsOnce()
+            val domainCards = cardEntities.map { it.toDomain() }
+            val sourceCard = domainCards.firstOrNull { it.id == cardId } ?: return@withTransaction false
+            val targetToCard = if (kind == TransactionKind.TRANSFER) {
+                domainCards.firstOrNull { it.id == toCardId } ?: return@withTransaction false
+            } else null
+
+            val cleanCustom = if (kind == TransactionKind.TRANSFER) null else customCategory?.trim()?.takeIf { it.isNotEmpty() }
+            val resolvedCategory = if (kind == TransactionKind.TRANSFER) SpendingCategory.SALARY_TRANSFERS else category
+            val resolvedIcon = when {
+                kind == TransactionKind.TRANSFER -> "swap_horiz"
+                cleanCustom != null -> "label"
+                else -> when (resolvedCategory) {
+                    SpendingCategory.HOUSING_UTILITIES -> "home_work"
+                    SpendingCategory.GROCERIES_DINING -> "shopping_bag"
+                    SpendingCategory.TRAVEL_TRANSIT -> "train"
+                    SpendingCategory.SUBSCRIPTIONS -> "credit_card"
+                    SpendingCategory.COFFEE_LEISURE -> "local_cafe"
+                    SpendingCategory.SALARY_TRANSFERS -> "account_balance"
+                    SpendingCategory.DIVIDENDS -> "trending_up"
+                }
+            }
+            val resolvedTitle = title.trim().ifEmpty {
+                when (kind) {
+                    TransactionKind.INCOME -> cleanCustom ?: "Incoming deposit"
+                    TransactionKind.EXPENSE -> cleanCustom ?: "Card expense"
+                    TransactionKind.TRANSFER -> "Transfer to ${targetToCard?.title.orEmpty()}"
+                }
+            }
+            val resolvedSubtitle = if (kind == TransactionKind.TRANSFER) {
+                "${sourceCard.title} → ${targetToCard?.title.orEmpty()}"
+            } else {
+                "${cleanCustom ?: resolvedCategory.displayName} · ${sourceCard.title}"
+            }
+
+            val updatedTx = existingDomain.copy(
+                kind = kind,
+                title = resolvedTitle,
+                subtitle = resolvedSubtitle,
+                amount = cleanAmount,
+                category = resolvedCategory,
+                cardId = sourceCard.id,
+                toCardId = targetToCard?.id,
+                icon = resolvedIcon,
+                customCategory = cleanCustom
+            )
+
+            val reconciledBalances = reconcileCardBalancesForUpdate(
+                cards = domainCards,
+                oldTx = existingDomain,
+                newTx = updatedTx
+            )
+            val modifiedEntities = cardEntities.mapNotNull { entity ->
+                val nextBal = reconciledBalances[entity.id]
+                if (nextBal != null && abs(nextBal - entity.balance) > 0.0000001) {
+                    entity.copy(balance = nextBal)
+                } else null
+            }
+            if (modifiedEntities.isNotEmpty()) {
+                dao.upsertCards(modifiedEntities)
+            }
+            // Preserve original createdAt & timestamp so day/date remain locked
+            dao.upsertTransaction(updatedTx.toEntity(createdAt = existingEntity.createdAt))
+            true
+        }
+    }
+
+    suspend fun deleteTransaction(txId: String): Boolean {
+        return database.withTransaction {
+            val existingEntity = dao.getTransactionById(txId) ?: return@withTransaction false
+            val existingDomain = existingEntity.toDomain()
+            val cardEntities = dao.getCardsOnce()
+            val domainCards = cardEntities.map { it.toDomain() }
+            val reconciledBalances = reconcileCardBalancesForDelete(domainCards, existingDomain)
+            val modifiedEntities = cardEntities.mapNotNull { entity ->
+                val nextBal = reconciledBalances[entity.id]
+                if (nextBal != null && abs(nextBal - entity.balance) > 0.0000001) {
+                    entity.copy(balance = nextBal)
+                } else null
+            }
+            if (modifiedEntities.isNotEmpty()) {
+                dao.upsertCards(modifiedEntities)
+            }
+            dao.deleteTransactionById(txId)
+            true
+        }
     }
 
     suspend fun addWalletCard(
@@ -552,6 +668,16 @@ class VynceRepository(private val database: VynceDatabase) {
             )
             dao.upsertCard(updated.toEntity(sortOrder = entity.sortOrder))
             existing.customImagePath.takeIf { it.isNotBlank() && it != customImagePath }
+        }
+    }
+
+    suspend fun deleteWalletCard(cardId: String): String? {
+        return database.withTransaction {
+            val cards = dao.getCardsOnce()
+            val entity = cards.firstOrNull { it.id == cardId } ?: return@withTransaction null
+            val imagePath = VaultCrypto.decrypt(entity.customImagePath)
+            dao.deleteCardById(cardId)
+            imagePath.takeIf { it.isNotBlank() }
         }
     }
 
@@ -787,10 +913,7 @@ class VynceRepository(private val database: VynceDatabase) {
 
     suspend fun updateProfile(
         name: String,
-        username: String,
-        email: String,
-        phone: String,
-        taxResidency: String
+        username: String
     ) {
         database.withTransaction {
             val currentEntity = dao.getProfileOnce() ?: VynceDefaults.initialProfile.toEntity()
@@ -800,9 +923,6 @@ class VynceRepository(private val database: VynceDatabase) {
             val updatedDomain = currentDomain.copy(
                 name = cleanName,
                 username = cleanUsername,
-                email = email.trim(),
-                phone = phone.trim(),
-                taxResidency = taxResidency.trim(),
                 initials = computeInitials(cleanName)
             )
             dao.upsertProfile(
@@ -977,6 +1097,8 @@ class VynceRepository(private val database: VynceDatabase) {
 
     companion object {
         private val WHITESPACE_REGEX = Regex("\\s+")
+        private val INDONESIAN_LOCALE = Locale.forLanguageTag("id-ID")
+        private val SHORT_TX_DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("dd MMM · HH:mm", INDONESIAN_LOCALE)
         private val backupJson = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
@@ -984,6 +1106,72 @@ class VynceRepository(private val database: VynceDatabase) {
 
         internal fun parseBackupJson(rawJson: String): VyncePersistedState =
             backupJson.decodeFromString(rawJson)
+
+        internal fun formatShortTxTimestamp(epochMs: Long): String =
+            Instant.ofEpochMilli(epochMs)
+                .atZone(ZoneId.systemDefault())
+                .format(SHORT_TX_DATE_TIME_FORMAT)
+
+        internal fun reconcileCardBalancesForDelete(
+            cards: List<WalletCard>,
+            tx: TransactionItem
+        ): Map<String, Double> {
+            val map = cards.associate { it.id to it.balance }.toMutableMap()
+            when (tx.kind) {
+                TransactionKind.INCOME -> {
+                    map[tx.cardId]?.let { bal ->
+                        map[tx.cardId] = max(0.0, round(1_000_000.0 * (bal - tx.amount)) / 1_000_000.0)
+                    }
+                }
+                TransactionKind.EXPENSE -> {
+                    map[tx.cardId]?.let { bal ->
+                        map[tx.cardId] = max(0.0, round(1_000_000.0 * (bal + tx.amount)) / 1_000_000.0)
+                    }
+                }
+                TransactionKind.TRANSFER -> {
+                    map[tx.cardId]?.let { bal ->
+                        map[tx.cardId] = max(0.0, round(1_000_000.0 * (bal + tx.amount)) / 1_000_000.0)
+                    }
+                    tx.toCardId?.let { destId ->
+                        map[destId]?.let { bal ->
+                            map[destId] = max(0.0, round(1_000_000.0 * (bal - tx.amount)) / 1_000_000.0)
+                        }
+                    }
+                }
+            }
+            return map
+        }
+
+        internal fun reconcileCardBalancesForUpdate(
+            cards: List<WalletCard>,
+            oldTx: TransactionItem,
+            newTx: TransactionItem
+        ): Map<String, Double> {
+            val reverted = reconcileCardBalancesForDelete(cards, oldTx).toMutableMap()
+            when (newTx.kind) {
+                TransactionKind.INCOME -> {
+                    reverted[newTx.cardId]?.let { bal ->
+                        reverted[newTx.cardId] = max(0.0, round(1_000_000.0 * (bal + newTx.amount)) / 1_000_000.0)
+                    }
+                }
+                TransactionKind.EXPENSE -> {
+                    reverted[newTx.cardId]?.let { bal ->
+                        reverted[newTx.cardId] = max(0.0, round(1_000_000.0 * (bal - newTx.amount)) / 1_000_000.0)
+                    }
+                }
+                TransactionKind.TRANSFER -> {
+                    reverted[newTx.cardId]?.let { bal ->
+                        reverted[newTx.cardId] = max(0.0, round(1_000_000.0 * (bal - newTx.amount)) / 1_000_000.0)
+                    }
+                    newTx.toCardId?.let { destId ->
+                        reverted[destId]?.let { bal ->
+                            reverted[destId] = max(0.0, round(1_000_000.0 * (bal + newTx.amount)) / 1_000_000.0)
+                        }
+                    }
+                }
+            }
+            return reverted
+        }
 
         private val twoDecimalFormatter: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
             NumberFormat.getNumberInstance(Locale.US).apply {

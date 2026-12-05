@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,6 +44,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,6 +77,7 @@ import com.example.model.WalletCard
 import com.example.model.WalletItemType
 import com.example.model.parseMoneyInput
 import com.example.ui.VynceUiState
+import com.example.ui.components.CardPhotoCropModal
 import com.example.ui.components.VynceModalHeader
 import com.example.ui.components.VyncePrimaryButton
 import com.example.ui.components.VynceSurfaceCard
@@ -384,6 +388,7 @@ internal fun CardActivitySheet(
     summary: CardFlowSummary,
     uiState: VynceUiState,
     onDismiss: () -> Unit,
+    onSelectTransaction: (com.example.model.TransactionItem) -> Unit,
     onAddIncome: () -> Unit,
     onAddExpense: () -> Unit
 ) {
@@ -484,6 +489,7 @@ internal fun CardActivitySheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clickable { onSelectTransaction(tx) }
                                     .padding(14.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -597,7 +603,8 @@ internal fun AddWalletCardSheet(
         onSelectPrimaryCurrency = onSelectPrimaryCurrency,
         onShowToast = onShowToast,
         onDismiss = onDismiss,
-        onSave = onCreate
+        onSave = onCreate,
+        onDelete = null
     )
 }
 
@@ -607,7 +614,8 @@ internal fun EditWalletCardSheet(
     primaryCurrency: CurrencyCode,
     onShowToast: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
+    onSave: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit,
+    onDelete: () -> Unit
 ) {
     WalletCardEditorSheet(
         initialCard = card,
@@ -615,7 +623,8 @@ internal fun EditWalletCardSheet(
         onSelectPrimaryCurrency = null,
         onShowToast = onShowToast,
         onDismiss = onDismiss,
-        onSave = onSave
+        onSave = onSave,
+        onDelete = onDelete
     )
 }
 
@@ -627,7 +636,8 @@ private fun WalletCardEditorSheet(
     onSelectPrimaryCurrency: ((CurrencyCode) -> Unit)?,
     onShowToast: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
+    onSave: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit,
+    onDelete: (() -> Unit)?
 ) {
     val isEdit = initialCard != null
     val tagPrefix = if (isEdit) "edit_wallet" else "add_wallet"
@@ -712,6 +722,8 @@ private fun WalletCardEditorSheet(
     }
     var didSubmit by remember(initialCard?.id) { mutableStateOf(false) }
     var isProcessingPhoto by remember(initialCard?.id) { mutableStateOf(false) }
+    var pendingCropBitmap by remember(initialCard?.id) { mutableStateOf<Bitmap?>(null) }
+    var deleteConfirmOpen by remember(initialCard?.id) { mutableStateOf(false) }
 
     DisposableEffect(initialCard?.id) {
         onDispose {
@@ -719,6 +731,11 @@ private fun WalletCardEditorSheet(
                 if (!didSubmit || tempPath != customImagePath) {
                     CardArtworkStore.deletePath(tempPath)
                 }
+            }
+            val lingering = pendingCropBitmap
+            pendingCropBitmap = null
+            if (lingering != null && !lingering.isRecycled) {
+                lingering.recycle()
             }
         }
     }
@@ -736,8 +753,50 @@ private fun WalletCardEditorSheet(
         if (uri != null) {
             scope.launch {
                 isProcessingPhoto = true
-                val savedPath = CardArtworkStore.saveFromUri(context, uri)
+                val decoded = CardArtworkStore.decodePreviewFromUri(context, uri)
                 isProcessingPhoto = false
+                if (decoded != null) {
+                    val prev = pendingCropBitmap
+                    pendingCropBitmap = decoded
+                    if (prev != null && prev !== decoded && !prev.isRecycled) {
+                        prev.recycle()
+                    }
+                } else {
+                    onShowToast("Foto kartu gagal dimuat. Coba pilih gambar lain.")
+                }
+            }
+        }
+    }
+    val previewBitmap = rememberCardArtwork(customImagePath)
+
+    CardPhotoCropModal(
+        sourceBitmap = pendingCropBitmap,
+        isSaving = isProcessingPhoto,
+        onCancel = {
+            val toRecycle = pendingCropBitmap
+            pendingCropBitmap = null
+            if (toRecycle != null && !toRecycle.isRecycled) {
+                toRecycle.recycle()
+            }
+        },
+        onConfirmCrop = { zoom, panX, panY, vw, vh ->
+            val targetBitmap = pendingCropBitmap ?: return@CardPhotoCropModal
+            scope.launch {
+                isProcessingPhoto = true
+                val savedPath = CardArtworkStore.saveCroppedBitmap(
+                    context = context,
+                    source = targetBitmap,
+                    zoom = zoom,
+                    panX = panX,
+                    panY = panY,
+                    viewportWidthPx = vw,
+                    viewportHeightPx = vh
+                )
+                isProcessingPhoto = false
+                pendingCropBitmap = null
+                if (!targetBitmap.isRecycled) {
+                    targetBitmap.recycle()
+                }
                 if (!savedPath.isNullOrBlank()) {
                     if (customImagePath in newlySavedTempPaths && customImagePath != savedPath) {
                         CardArtworkStore.deletePath(customImagePath)
@@ -746,12 +805,11 @@ private fun WalletCardEditorSheet(
                     customImagePath = savedPath
                     newlySavedTempPaths = newlySavedTempPaths + savedPath
                 } else {
-                    onShowToast("Foto kartu gagal dimuat. Coba pilih gambar lain.")
+                    onShowToast("Foto kartu gagal disimpan. Coba pilih gambar lain.")
                 }
             }
         }
-    }
-    val previewBitmap = rememberCardArtwork(customImagePath)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1315,6 +1373,77 @@ private fun WalletCardEditorSheet(
                 },
                 modifier = Modifier.testTag("${tagPrefix}_submit_button")
             )
+
+            if (isEdit && onDelete != null) {
+                Surface(
+                    onClick = { deleteConfirmOpen = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("edit_wallet_delete_button"),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                    contentColor = MaterialTheme.colorScheme.error,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = vynceIcon("delete_outline"),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Hapus kartu",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    if (deleteConfirmOpen && isEdit && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { deleteConfirmOpen = false },
+            containerColor = VynceTheme.colors.surfaceContainerLowest,
+            title = {
+                Text(
+                    text = "Hapus kartu \"${initialCard?.title.orEmpty()}\"?",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Text(
+                    text = "Kartu ini akan dihapus permanen dari wallet Anda. Riwayat transaksi sebelumnya tetap tersimpan di mutasi.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteConfirmOpen = false
+                        onDelete()
+                    },
+                    modifier = Modifier.testTag("edit_wallet_delete_confirm_button")
+                ) {
+                    Text(
+                        text = "Hapus kartu",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteConfirmOpen = false },
+                    modifier = Modifier.testTag("edit_wallet_delete_cancel_button")
+                ) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }

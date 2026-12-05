@@ -100,7 +100,7 @@ fun SettingsScreen(
     uiState: VynceUiState,
     appVersionName: String,
     widthSizeClass: WindowWidthSizeClass,
-    onUpdateProfile: (String, String, String, String, String) -> Unit,
+    onUpdateProfile: (String, String) -> Unit,
     onSelectCurrency: (CurrencyCode) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleTransactionAlerts: () -> Unit,
@@ -270,16 +270,12 @@ fun SettingsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val subIdentity = remember(uiState.profile.username, uiState.profile.email) {
-                                buildString {
-                                    if (uiState.profile.username.isNotBlank()) {
-                                        append("@${uiState.profile.username}")
-                                    }
-                                    if (uiState.profile.email.isNotBlank()) {
-                                        if (isNotEmpty()) append(" · ")
-                                        append(uiState.profile.email)
-                                    }
-                                }.ifEmpty { "@${uiState.profile.username}".takeIf { uiState.profile.username.isNotBlank() } ?: uiState.profile.initials }
+                            val subIdentity = remember(uiState.profile.username, uiState.profile.initials) {
+                                if (uiState.profile.username.isNotBlank()) {
+                                    "@${uiState.profile.username}"
+                                } else {
+                                    uiState.profile.initials
+                                }
                             }
                             Text(
                                 text = subIdentity,
@@ -423,8 +419,8 @@ fun SettingsScreen(
             uiState = uiState,
             onPickAvatarPhoto = ::launchAvatarPicker,
             onDismiss = { activeModal = null },
-            onSave = { name, username, email, phone, tax ->
-                onUpdateProfile(name, username, email, phone, tax)
+            onSave = { name, username ->
+                onUpdateProfile(name, username)
                 activeModal = null
             }
         )
@@ -911,13 +907,10 @@ private fun PersonalDetailsSheet(
     uiState: VynceUiState,
     onPickAvatarPhoto: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String) -> Unit
+    onSave: (String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(uiState.profile.name) }
     var username by remember { mutableStateOf(uiState.profile.username) }
-    var email by remember { mutableStateOf(uiState.profile.email) }
-    var phone by remember { mutableStateOf(uiState.profile.phone) }
-    var tax by remember { mutableStateOf(uiState.profile.taxResidency) }
     val cleanedUsername = remember(username) {
         username.trim().trimStart('@').replace(" ", "")
     }
@@ -996,36 +989,14 @@ private fun PersonalDetailsSheet(
                 prefix = { Text("@") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Email (optional)") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = phone,
-                onValueChange = { phone = it },
-                label = { Text("Phone (optional)") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = tax,
-                onValueChange = { tax = it },
-                label = { Text("Tax residency (optional)") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("personal_username_input")
             )
             VyncePrimaryButton(
                 text = "Save changes",
                 enabled = name.isNotBlank() && cleanedUsername.length >= 3,
-                onClick = { onSave(name.trim(), cleanedUsername, email.trim(), phone.trim(), tax.trim()) },
+                onClick = { onSave(name.trim(), cleanedUsername) },
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .testTag("personal_save_button")

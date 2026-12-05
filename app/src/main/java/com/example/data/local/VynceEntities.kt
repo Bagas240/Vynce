@@ -223,13 +223,14 @@ fun TransactionEntity.toDomain(): TransactionItem {
         toCardId = toCardId,
         icon = icon,
         timestamp = timestamp,
-        customCategory = if (matchedEnum == null && decryptedCat.isNotBlank()) decryptedCat else null
+        customCategory = if (matchedEnum == null && decryptedCat.isNotBlank()) decryptedCat else null,
+        createdAtMillis = createdAt
     )
 }
 
 fun TransactionItem.toEntity(createdAt: Long) = TransactionEntity(
     id = id,
-    createdAt = createdAt,
+    createdAt = if (createdAtMillis > 0L) createdAtMillis else createdAt,
     kind = kind.value,
     title = VaultCrypto.encrypt(title),
     subtitle = VaultCrypto.encrypt(subtitle),

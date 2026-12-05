@@ -27,6 +27,9 @@ import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -50,6 +53,7 @@ import com.example.ui.components.NotificationsModal
 import com.example.ui.components.QuickAddModal
 import com.example.ui.components.StreakCelebrationPopup
 import com.example.ui.components.StreakModal
+import com.example.ui.components.TransactionDetailModal
 import com.example.ui.components.TransferModal
 import com.example.ui.components.launchApkInstallerOrPermission
 import com.example.ui.screens.AnalyticsScreen
@@ -194,12 +198,17 @@ private fun AuthenticatedAppContent(
     val haptics = LocalHapticFeedback.current
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
     val bottomPopupMargin = if (isExpanded) 24.dp else 90.dp
+    var inspectedTransactionId by remember { mutableStateOf<String?>(null) }
+    val inspectedTransaction = remember(inspectedTransactionId, uiState.transactions) {
+        inspectedTransactionId?.let { id -> uiState.transactions.firstOrNull { it.id == id } }
+    }
 
     val nfcReaderSession = rememberEmoneyNfcReaderSession(
         active = !uiState.quickAddOpen &&
             !uiState.transferOpen &&
             !uiState.notificationsOpen &&
             !uiState.streakOpen &&
+            inspectedTransaction == null &&
             (uiState.nfcScannerOpen ||
                 (uiState.lastSyncedEmoneyOutcome == null && uiState.nfcScanErrorResult == null)),
         onCardDetected = { result ->
@@ -258,7 +267,8 @@ private fun AuthenticatedAppContent(
                                 viewModel.setTransferOpen(true)
                             }
                         },
-                        onTogglePrivacy = viewModel::togglePrivacyMode
+                        onTogglePrivacy = viewModel::togglePrivacyMode,
+                        onSelectTransaction = { tx -> inspectedTransactionId = tx.id }
                     )
                     PageId.WALLET -> WalletScreen(
                         uiState = uiState,
@@ -280,6 +290,7 @@ private fun AuthenticatedAppContent(
                             )
                         },
                         onUpdateWalletCard = viewModel::updateWalletCard,
+                        onDeleteWalletCard = viewModel::deleteWalletCard,
                         onUpdateCardArtwork = viewModel::updateWalletCardArtwork,
                         onOpenNfcScan = {
                             nfcReaderSession.resetDebounce()
@@ -288,6 +299,7 @@ private fun AuthenticatedAppContent(
                         onSelectPrimaryCurrency = viewModel::setPrimaryCurrency,
                         onToggleFreezeCard = viewModel::toggleFreezeCard,
                         onReorderCards = viewModel::reorderCards,
+                        onSelectTransaction = { tx -> inspectedTransactionId = tx.id },
                         onShowToast = viewModel::showToast
                     )
                     PageId.ANALYTICS -> AnalyticsScreen(
@@ -427,5 +439,13 @@ private fun AuthenticatedAppContent(
             viewModel.rescanNfc()
         },
         onDismiss = viewModel::closeNfcScanner
+    )
+
+    TransactionDetailModal(
+        transaction = inspectedTransaction,
+        uiState = uiState,
+        onDismiss = { inspectedTransactionId = null },
+        onUpdateTransaction = viewModel::updateTransaction,
+        onDeleteTransaction = viewModel::deleteTransaction
     )
 }

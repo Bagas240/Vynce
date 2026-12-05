@@ -53,11 +53,13 @@ fun WalletScreen(
     onOpenQuickAdd: (TransactionKind, String) -> Unit,
     onAddWalletCard: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit,
     onUpdateWalletCard: (String, WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit,
+    onDeleteWalletCard: (String) -> Unit,
     onUpdateCardArtwork: (String, String) -> Unit,
     onOpenNfcScan: () -> Unit,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
     onToggleFreezeCard: (String) -> Unit,
     onReorderCards: (List<String>) -> Unit,
+    onSelectTransaction: (com.example.model.TransactionItem) -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
@@ -433,6 +435,10 @@ fun WalletScreen(
                     customColorHex
                 )
                 editingCard = null
+            },
+            onDelete = {
+                onDeleteWalletCard(targetCard.id)
+                editingCard = null
             }
         )
     }
@@ -446,6 +452,10 @@ fun WalletScreen(
             summary = summary,
             uiState = uiState,
             onDismiss = { activityCard = null },
+            onSelectTransaction = { tx ->
+                activityCard = null
+                onSelectTransaction(tx)
+            },
             onAddIncome = {
                 activityCard = null
                 onOpenQuickAdd(TransactionKind.INCOME, targetCard.id)

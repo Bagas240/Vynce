@@ -137,10 +137,26 @@ data class TransactionItem(
     val toCardId: String? = null,
     val icon: String,
     val timestamp: String,
-    val customCategory: String? = null
+    val customCategory: String? = null,
+    val createdAtMillis: Long = 0L
 ) {
     val effectiveCategoryName: String
         get() = customCategory?.takeIf { it.isNotBlank() } ?: category.displayName
+
+    fun isEditableAt(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (createdAtMillis <= 0L) return false
+        val ageMs = nowMs - createdAtMillis
+        return ageMs in 0L until EDIT_WINDOW_MS
+    }
+
+    fun remainingEditMillisAt(nowMs: Long = System.currentTimeMillis()): Long {
+        if (createdAtMillis <= 0L) return 0L
+        return (EDIT_WINDOW_MS - (nowMs - createdAtMillis)).coerceAtLeast(0L)
+    }
+
+    companion object {
+        const val EDIT_WINDOW_MS: Long = 24L * 60L * 60L * 1000L
+    }
 }
 
 @Serializable

@@ -519,6 +519,44 @@ class VynceViewModel(
         }
     }
 
+    fun updateTransaction(
+        txId: String,
+        kind: TransactionKind,
+        amount: Double,
+        title: String,
+        category: SpendingCategory,
+        cardId: String,
+        toCardId: String?,
+        customCategory: String?
+    ) {
+        viewModelScope.launch {
+            val updated = repository.updateTransaction(
+                txId = txId,
+                kind = kind,
+                amount = amount,
+                title = title,
+                category = category,
+                cardId = cardId,
+                toCardId = toCardId,
+                customCategory = customCategory
+            )
+            if (updated) {
+                showToast("Transaksi berhasil diperbarui.")
+            } else {
+                showToast("Transaksi tidak bisa diubah setelah lewat 24 jam.")
+            }
+        }
+    }
+
+    fun deleteTransaction(txId: String) {
+        viewModelScope.launch {
+            val deleted = repository.deleteTransaction(txId)
+            if (deleted) {
+                showToast("Riwayat transaksi dihapus.")
+            }
+        }
+    }
+
     fun addCustomCategory(kind: TransactionKind, name: String) {
         viewModelScope.launch {
             val created = repository.addCustomCategory(kind, name)
@@ -621,6 +659,16 @@ class VynceViewModel(
                 CardArtworkStore.deletePath(replacedPath)
             }
             showToast("Kartu diperbarui.")
+        }
+    }
+
+    fun deleteWalletCard(cardId: String) {
+        viewModelScope.launch {
+            val removedArtworkPath = repository.deleteWalletCard(cardId)
+            if (!removedArtworkPath.isNullOrBlank()) {
+                CardArtworkStore.deletePath(removedArtworkPath)
+            }
+            showToast("Kartu dihapus dari wallet.")
         }
     }
 
@@ -757,13 +805,10 @@ class VynceViewModel(
 
     fun updateProfile(
         name: String,
-        username: String,
-        email: String,
-        phone: String,
-        taxResidency: String
+        username: String
     ) {
         viewModelScope.launch {
-            repository.updateProfile(name, username, email, phone, taxResidency)
+            repository.updateProfile(name, username)
             showToast("Personal details updated.")
         }
     }

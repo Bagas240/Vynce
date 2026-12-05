@@ -23,6 +23,9 @@ interface VynceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCards(cards: List<WalletCardEntity>)
 
+    @Query("DELETE FROM wallet_cards WHERE id = :id")
+    suspend fun deleteCardById(id: String)
+
     @Query("DELETE FROM wallet_cards")
     suspend fun clearCards()
 
@@ -32,6 +35,9 @@ interface VynceDao {
     @Query("SELECT * FROM transactions ORDER BY createdAt DESC")
     suspend fun getTransactionsOnce(): List<TransactionEntity>
 
+    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    suspend fun getTransactionById(id: String): TransactionEntity?
+
     @Query("SELECT * FROM transactions WHERE cardId = :cardId ORDER BY createdAt DESC LIMIT 10")
     suspend fun getRecentTransactionsForCard(cardId: String): List<TransactionEntity>
 
@@ -40,6 +46,9 @@ interface VynceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTransactions(txs: List<TransactionEntity>)
+
+    @Query("DELETE FROM transactions WHERE id = :id")
+    suspend fun deleteTransactionById(id: String)
 
     @Query("DELETE FROM transactions")
     suspend fun clearTransactions()

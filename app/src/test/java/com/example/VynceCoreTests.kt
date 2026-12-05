@@ -233,10 +233,10 @@ class VynceCoreTests {
 
     @Test
     fun githubReleaseCheckerValidatesVersionsAndUrlsStrictly() {
-        assertTrue(GitHubReleaseChecker.isNewerVersion("v1.1.1.4", "1.1.1.3"))
-        assertTrue(GitHubReleaseChecker.isNewerVersion("1.2.0.0", "1.1.1.4"))
-        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.4", "1.1.1.4"))
-        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.3", "1.1.1.4"))
+        assertTrue(GitHubReleaseChecker.isNewerVersion("v1.1.1.5", "1.1.1.4"))
+        assertTrue(GitHubReleaseChecker.isNewerVersion("1.2.0.0", "1.1.1.5"))
+        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.5", "1.1.1.5"))
+        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.4", "1.1.1.5"))
 
         val repo = AppSettings.DEFAULT_GITHUB_REPO
         assertEquals("Bagas240/Vynce", repo)
@@ -271,27 +271,27 @@ class VynceCoreTests {
 
         val releaseJson = """
             {
-              "tag_name": "v1.1.1.4",
-              "name": "Vynce v1.1.1.4",
-              "html_url": "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.4",
-              "published_at": "2026-12-04T00:00:00Z",
+              "tag_name": "v1.1.1.5",
+              "name": "Vynce v1.1.1.5",
+              "html_url": "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.5",
+              "published_at": "2026-12-05T00:00:00Z",
               "draft": false,
               "prerelease": false,
               "assets": [
                 {
                   "name": "app-debug.apk",
-                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.4/app-debug.apk",
+                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.5/app-debug.apk",
                   "size": 12000000
                 },
                 {
                   "name": "app-release.apk",
-                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.4/app-release.apk",
+                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.5/app-release.apk",
                   "size": 8500000
                 }
               ]
             }
         """.trimIndent()
-        val checkResult = GitHubReleaseChecker.parseReleaseCheckResponse(releaseJson, repo, "1.1.1.3")
+        val checkResult = GitHubReleaseChecker.parseReleaseCheckResponse(releaseJson, repo, "1.1.1.4")
         assertTrue(checkResult is com.example.data.update.UpdateCheckResult.UpdateAvailable)
         val releaseInfo = (checkResult as com.example.data.update.UpdateCheckResult.UpdateAvailable).release
         assertEquals("app-release.apk", releaseInfo.apkFileName)
@@ -525,5 +525,202 @@ class VynceCoreTests {
             EmoneyApduParser.extract16DigitAsciiOrBcd("HDR0123456789012345END".toByteArray())
         )
         assertEquals("0A:FF:10", EmoneyApduParser.formatHex(byteArrayOf(0x0A, 0xFF.toByte(), 0x10), ":"))
+    }
+
+    @Test
+    fun cardArtworkCropBoundsPreserves16To10RatioAndClamps() {
+        // 1600x1600 square image in a 480x300 (1.6f) card viewport -> centered 1600x1000 crop
+        val centered = com.example.data.CardArtworkStore.computeCropBounds(
+            imageWidth = 1600,
+            imageHeight = 1600,
+            zoom = 1f,
+            panX = 0f,
+            panY = 0f,
+            viewportWidthPx = 480,
+            viewportHeightPx = 300
+        )
+        assertEquals(0, centered.left)
+        assertEquals(300, centered.top)
+        assertEquals(1600, centered.right)
+        assertEquals(1300, centered.bottom)
+
+        // Zoom 2x with huge pan clamps cleanly to top-left 800x500 region
+        val clamped = com.example.data.CardArtworkStore.computeCropBounds(
+            imageWidth = 1600,
+            imageHeight = 1600,
+            zoom = 2f,
+            panX = 9999f,
+            panY = 9999f,
+            viewportWidthPx = 480,
+            viewportHeightPx = 300
+        )
+        assertEquals(0, clamped.left)
+        assertEquals(0, clamped.top)
+        assertEquals(800, clamped.right)
+        assertEquals(500, clamped.bottom)
+    }
+
+    @Test
+    fun transactionEditWindowEnforces24HourExpiry() {
+        val createdAt = 1_700_000_000_000L
+        val tx = TransactionItem(
+            id = "tx_edit_window",
+            kind = TransactionKind.EXPENSE,
+            title = "Kopi Susu",
+            subtitle = "BCA",
+            amount = 5.0,
+            category = SpendingCategory.COFFEE_LEISURE,
+            cardId = "c1",
+            icon = "local_cafe",
+            timestamp = "05 Des · 10:00",
+            createdAtMillis = createdAt
+        )
+        assertTrue(tx.isEditableAt(createdAt + 1_000L))
+        assertTrue(tx.isEditableAt(createdAt + TransactionItem.EDIT_WINDOW_MS - 1L))
+        assertEquals(1L, tx.remainingEditMillisAt(createdAt + TransactionItem.EDIT_WINDOW_MS - 1L))
+        assertFalse(tx.isEditableAt(createdAt + TransactionItem.EDIT_WINDOW_MS))
+        assertFalse(tx.isEditableAt(createdAt + TransactionItem.EDIT_WINDOW_MS + 60_000L))
+        assertEquals(0L, tx.remainingEditMillisAt(createdAt + TransactionItem.EDIT_WINDOW_MS))
+
+        val legacyTx = tx.copy(createdAtMillis = 0L)
+        assertFalse(legacyTx.isEditableAt(createdAt + 1_000L))
+    }
+
+    @Test
+    fun transactionUpdateAndDeleteReconcileWalletBalancesAccurately() {
+        val cardA = WalletCard(
+            id = "card_a",
+            type = WalletItemType.CARD,
+            category = "Bank",
+            title = "BCA",
+            currency = "USD",
+            balance = 500.0,
+            number = "1234",
+            change = "",
+            color = CardColorKey.CARD_MINT,
+            icon = "credit_card",
+            frozen = false,
+            allocationGroup = AllocationGroup.CASH
+        )
+        val cardB = cardA.copy(id = "card_b", title = "Mandiri", balance = 200.0)
+        val cards = listOf(cardA, cardB)
+
+        val oldExpense = TransactionItem(
+            id = "tx1",
+            kind = TransactionKind.EXPENSE,
+            title = "Dinner",
+            subtitle = "BCA",
+            amount = 50.0,
+            category = SpendingCategory.GROCERIES_DINING,
+            cardId = "card_a",
+            icon = "arrow_upward",
+            timestamp = "05 Des · 19:00",
+            createdAtMillis = 1_000_000L
+        )
+
+        // Deleting a $50 expense refunds $50 back to card_a -> 550.0
+        val afterDelete = VynceRepository.reconcileCardBalancesForDelete(cards, oldExpense)
+        assertEquals(550.0, afterDelete["card_a"]!!, 0.0001)
+        assertEquals(200.0, afterDelete["card_b"]!!, 0.0001)
+
+        // Updating $50 expense on card_a to $80 expense on card_b -> card_a = 550, card_b = 120
+        val movedExpense = oldExpense.copy(amount = 80.0, cardId = "card_b")
+        val afterMove = VynceRepository.reconcileCardBalancesForUpdate(cards, oldExpense, movedExpense)
+        assertEquals(550.0, afterMove["card_a"]!!, 0.0001)
+        assertEquals(120.0, afterMove["card_b"]!!, 0.0001)
+
+        // Updating $50 expense on card_a to a $100 transfer from card_a to card_b -> card_a = 450, card_b = 300
+        val toTransfer = oldExpense.copy(
+            kind = TransactionKind.TRANSFER,
+            amount = 100.0,
+            cardId = "card_a",
+            toCardId = "card_b"
+        )
+        val afterTransfer = VynceRepository.reconcileCardBalancesForUpdate(cards, oldExpense, toTransfer)
+        assertEquals(450.0, afterTransfer["card_a"]!!, 0.0001)
+        assertEquals(300.0, afterTransfer["card_b"]!!, 0.0001)
+    }
+
+    @Test
+    fun analyticsCalculatorFiltersAndComputesMbankingBreakdownAccurately() {
+        val nowMs = 1_765_000_000_000L
+        val card = WalletCard(
+            id = "c1",
+            type = WalletItemType.CARD,
+            category = "Bank",
+            title = "BCA",
+            currency = "USD",
+            balance = 800.0,
+            number = "•••• 1234",
+            change = "",
+            color = CardColorKey.CARD_MINT,
+            icon = "credit_card",
+            frozen = false,
+            allocationGroup = AllocationGroup.CASH
+        )
+        val txs = listOf(
+            TransactionItem(
+                id = "t1",
+                kind = TransactionKind.INCOME,
+                title = "Gaji",
+                subtitle = "BCA",
+                amount = 1000.0,
+                category = SpendingCategory.SALARY_TRANSFERS,
+                cardId = "c1",
+                icon = "arrow_downward",
+                timestamp = "04 Des · 09:00",
+                createdAtMillis = nowMs - 86_400_000L
+            ),
+            TransactionItem(
+                id = "t2",
+                kind = TransactionKind.EXPENSE,
+                title = "Belanja",
+                subtitle = "BCA",
+                amount = 300.0,
+                category = SpendingCategory.GROCERIES_DINING,
+                cardId = "c1",
+                icon = "arrow_upward",
+                timestamp = "04 Des · 12:00",
+                createdAtMillis = nowMs - 43_200_000L
+            ),
+            TransactionItem(
+                id = "t3",
+                kind = TransactionKind.EXPENSE,
+                title = "Kopi Lama",
+                subtitle = "BCA",
+                amount = 100.0,
+                category = SpendingCategory.COFFEE_LEISURE,
+                cardId = "c1",
+                icon = "arrow_upward",
+                timestamp = "01 Nov · 10:00",
+                createdAtMillis = nowMs - 20L * 86_400_000L
+            )
+        )
+
+        val weekFiltered = com.example.ui.screens.AnalyticsCalculator.filterByPeriod(
+            transactions = txs,
+            period = com.example.ui.screens.AnalyticsViewKey.WEEK,
+            nowMs = nowMs
+        )
+        assertEquals(2, weekFiltered.size)
+
+        val computed = com.example.ui.screens.AnalyticsCalculator.compute(
+            scopedTransactions = weekFiltered,
+            cards = listOf(card),
+            savingsPots = emptyList(),
+            debts = emptyList(),
+            period = com.example.ui.screens.AnalyticsViewKey.WEEK,
+            nowMs = nowMs
+        )
+        assertEquals(1000.0, computed.totalInflow, 0.01)
+        assertEquals(300.0, computed.totalSpent, 0.01)
+        assertEquals(700.0, computed.netSaved, 0.01)
+        assertEquals(70, computed.saveRatePct)
+        assertEquals(30, computed.expenseRatioPct)
+        assertEquals(1, computed.expenseCategories.size)
+        assertEquals(100, computed.expenseCategories.first().pct)
+        assertEquals(1, computed.walletFlows.size)
+        assertEquals(1000.0, computed.walletFlows.first().inflow, 0.01)
+        assertEquals(300.0, computed.walletFlows.first().outflow, 0.01)
     }
 }
