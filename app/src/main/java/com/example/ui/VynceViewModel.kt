@@ -588,6 +588,42 @@ class VynceViewModel(
         }
     }
 
+    fun updateWalletCard(
+        cardId: String,
+        type: WalletItemType,
+        category: String,
+        title: String,
+        balance: Double,
+        number: String,
+        color: CardColorKey,
+        icon: String,
+        allocationGroup: AllocationGroup,
+        currency: String,
+        customImagePath: String,
+        customColorHex: String
+    ) {
+        viewModelScope.launch {
+            val replacedPath = repository.updateWalletCard(
+                cardId = cardId,
+                type = type,
+                category = category,
+                title = title,
+                balance = balance,
+                number = number,
+                color = color,
+                icon = icon,
+                allocationGroup = allocationGroup,
+                currency = currency,
+                customImagePath = customImagePath,
+                customColorHex = customColorHex
+            )
+            if (!replacedPath.isNullOrBlank()) {
+                CardArtworkStore.deletePath(replacedPath)
+            }
+            showToast("Kartu diperbarui.")
+        }
+    }
+
     fun openNfcScanner() {
         navModalState.update {
             it.copy(

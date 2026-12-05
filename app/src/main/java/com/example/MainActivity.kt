@@ -279,6 +279,7 @@ private fun AuthenticatedAppContent(
                                 customColorHex = customColorHex
                             )
                         },
+                        onUpdateWalletCard = viewModel::updateWalletCard,
                         onUpdateCardArtwork = viewModel::updateWalletCardArtwork,
                         onOpenNfcScan = {
                             nfcReaderSession.resetDebounce()

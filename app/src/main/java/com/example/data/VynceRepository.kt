@@ -518,6 +518,43 @@ class VynceRepository(private val database: VynceDatabase) {
         }
     }
 
+    suspend fun updateWalletCard(
+        cardId: String,
+        type: WalletItemType,
+        category: String,
+        title: String,
+        balance: Double,
+        number: String,
+        color: CardColorKey,
+        icon: String,
+        allocationGroup: AllocationGroup,
+        currency: String,
+        customImagePath: String,
+        customColorHex: String
+    ): String? {
+        val safeBalance = if (balance.isFinite()) max(0.0, round2(balance)) else 0.0
+        return database.withTransaction {
+            val cards = dao.getCardsOnce()
+            val entity = cards.firstOrNull { it.id == cardId } ?: return@withTransaction null
+            val existing = entity.toDomain()
+            val updated = existing.copy(
+                type = type,
+                category = category.trim().ifEmpty { existing.category },
+                title = title.trim().ifEmpty { existing.title },
+                currency = currency.trim().ifEmpty { existing.currency },
+                balance = safeBalance,
+                number = number.trim(),
+                color = color,
+                icon = icon.ifBlank { existing.icon },
+                allocationGroup = allocationGroup,
+                customImagePath = customImagePath,
+                customColorHex = customColorHex.trim()
+            )
+            dao.upsertCard(updated.toEntity(sortOrder = entity.sortOrder))
+            existing.customImagePath.takeIf { it.isNotBlank() && it != customImagePath }
+        }
+    }
+
     suspend fun syncNfcEmoneyScan(scanResult: EmoneyScanResult): EmoneySyncOutcome {
         val now = System.currentTimeMillis()
         return database.withTransaction {

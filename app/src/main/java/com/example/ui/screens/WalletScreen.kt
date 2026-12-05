@@ -52,6 +52,7 @@ fun WalletScreen(
     widthSizeClass: WindowWidthSizeClass,
     onOpenQuickAdd: (TransactionKind, String) -> Unit,
     onAddWalletCard: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit,
+    onUpdateWalletCard: (String, WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit,
     onUpdateCardArtwork: (String, String) -> Unit,
     onOpenNfcScan: () -> Unit,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
@@ -65,6 +66,7 @@ fun WalletScreen(
     var filter by remember { mutableStateOf(WalletFilter.ALL) }
     var isFanned by remember { mutableStateOf(false) }
     var addModalOpen by remember { mutableStateOf(false) }
+    var editingCard by remember { mutableStateOf<WalletCard?>(null) }
     var activityCard by remember { mutableStateOf<WalletCard?>(null) }
 
     val visibleCards = remember(uiState.cards, filter) {
@@ -307,6 +309,7 @@ fun WalletScreen(
                             onShuffleFrontToBack = ::shuffleFrontToBack,
                             onSwapPositions = ::swapVisiblePositions,
                             onOpenCardActivity = { card -> activityCard = card },
+                            onEditCard = { card -> editingCard = card },
                             onUpdateCardArtwork = onUpdateCardArtwork,
                             onRequestAddCard = { addModalOpen = true }
                         )
@@ -358,6 +361,7 @@ fun WalletScreen(
                     onShuffleFrontToBack = ::shuffleFrontToBack,
                     onSwapPositions = ::swapVisiblePositions,
                     onOpenCardActivity = { card -> activityCard = card },
+                    onEditCard = { card -> editingCard = card },
                     onUpdateCardArtwork = onUpdateCardArtwork,
                     onRequestAddCard = { addModalOpen = true }
                 )
@@ -399,6 +403,31 @@ fun WalletScreen(
             onCreate = { type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex ->
                 onAddWalletCard(type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex)
                 addModalOpen = false
+            }
+        )
+    }
+
+    editingCard?.let { targetCard ->
+        EditWalletCardSheet(
+            card = targetCard,
+            primaryCurrency = uiState.settings.primaryCurrency,
+            onDismiss = { editingCard = null },
+            onSave = { type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex ->
+                onUpdateWalletCard(
+                    targetCard.id,
+                    type,
+                    category,
+                    title,
+                    balance,
+                    number,
+                    color,
+                    icon,
+                    group,
+                    currency,
+                    customImagePath,
+                    customColorHex
+                )
+                editingCard = null
             }
         )
     }

@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,7 +85,10 @@ import com.example.ui.theme.containerAndContentColors
 import com.example.ui.theme.contrastForegroundFor
 import com.example.ui.theme.parseHexColorOrNull
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.round
 
 private val WALLET_KIND_ROWS = listOf(
     listOf("card" to "Bank / E-Wallet", "emoney" to "E-Money", "cash" to "Cash"),
@@ -557,7 +561,28 @@ internal fun CardActivitySheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private fun deriveAssetKind(card: WalletCard): String = when {
+    card.category.contains("E-Money", ignoreCase = true) || card.icon == "contactless" -> "emoney"
+    card.category.equals("Cash", ignoreCase = true) || card.icon == "payments" -> "cash"
+    card.type == WalletItemType.ASSET && card.allocationGroup == AllocationGroup.CRYPTO -> "crypto"
+    card.type == WalletItemType.ASSET -> "asset"
+    else -> "card"
+}
+
+private fun formatEditableAmount(amount: Double, currency: CurrencyCode): String {
+    if (!amount.isFinite()) return ""
+    return if (currency == CurrencyCode.IDR) {
+        val rounded = round(amount)
+        if (abs(amount - rounded) < 0.01) {
+            String.format(Locale.US, "%.0f", rounded)
+        } else {
+            String.format(Locale.US, "%.2f", amount)
+        }
+    } else {
+        String.format(Locale.US, "%.2f", amount)
+    }
+}
+
 @Composable
 internal fun AddWalletCardSheet(
     primaryCurrency: CurrencyCode,
@@ -565,23 +590,133 @@ internal fun AddWalletCardSheet(
     onDismiss: () -> Unit,
     onCreate: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
 ) {
+    WalletCardEditorSheet(
+        initialCard = null,
+        primaryCurrency = primaryCurrency,
+        onSelectPrimaryCurrency = onSelectPrimaryCurrency,
+        onDismiss = onDismiss,
+        onSave = onCreate
+    )
+}
+
+@Composable
+internal fun EditWalletCardSheet(
+    card: WalletCard,
+    primaryCurrency: CurrencyCode,
+    onDismiss: () -> Unit,
+    onSave: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
+) {
+    WalletCardEditorSheet(
+        initialCard = card,
+        primaryCurrency = primaryCurrency,
+        onSelectPrimaryCurrency = null,
+        onDismiss = onDismiss,
+        onSave = onSave
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun WalletCardEditorSheet(
+    initialCard: WalletCard?,
+    primaryCurrency: CurrencyCode,
+    onSelectPrimaryCurrency: ((CurrencyCode) -> Unit)?,
+    onDismiss: () -> Unit,
+    onSave: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
+) {
+    val isEdit = initialCard != null
+    val tagPrefix = if (isEdit) "edit_wallet" else "add_wallet"
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var assetKind by remember { mutableStateOf("card") }
-    var nameText by remember { mutableStateOf("") }
-    var valueText by remember { mutableStateOf("") }
-    var inputCurrency by remember(primaryCurrency) {
-        mutableStateOf(if (primaryCurrency == CurrencyCode.USD) CurrencyCode.USD else CurrencyCode.IDR)
+
+    val defaultDisplayCurrency = remember(initialCard?.id, initialCard?.currency, primaryCurrency) {
+        when {
+            initialCard?.currency == "EUR" -> CurrencyCode.EUR
+            primaryCurrency == CurrencyCode.USD -> CurrencyCode.USD
+            primaryCurrency == CurrencyCode.GBP -> CurrencyCode.GBP
+            else -> CurrencyCode.IDR
+        }
     }
-    var selectedColor by remember { mutableStateOf(CardColorKey.CARD_MINT) }
-    var selectedCustomHex by remember { mutableStateOf("") }
-    var customPickerExpanded by remember { mutableStateOf(false) }
-    var customHue by remember { mutableFloatStateOf(206f) }
-    var customSat by remember { mutableFloatStateOf(0.84f) }
-    var customVal by remember { mutableFloatStateOf(0.92f) }
-    var customHexInput by remember { mutableStateOf("#1597FF") }
-    var customImagePath by remember { mutableStateOf("") }
-    var isProcessingPhoto by remember { mutableStateOf(false) }
+    val currencyOptions = remember(defaultDisplayCurrency) {
+        if (defaultDisplayCurrency in listOf(CurrencyCode.IDR, CurrencyCode.USD)) {
+            WALLET_CURRENCY_OPTIONS
+        } else {
+            WALLET_CURRENCY_OPTIONS + (defaultDisplayCurrency to defaultDisplayCurrency.label)
+        }
+    }
+
+    var assetKind by remember(initialCard?.id) {
+        mutableStateOf(initialCard?.let(::deriveAssetKind) ?: "card")
+    }
+    var nameText by remember(initialCard?.id) {
+        mutableStateOf(initialCard?.title.orEmpty())
+    }
+    var numberText by remember(initialCard?.id) {
+        mutableStateOf(initialCard?.number.orEmpty())
+    }
+    var inputCurrency by remember(initialCard?.id, defaultDisplayCurrency) {
+        mutableStateOf(defaultDisplayCurrency)
+    }
+    var valueText by remember(initialCard?.id, defaultDisplayCurrency) {
+        val initialText = if (initialCard != null) {
+            val displayAmount = if (initialCard.currency == "EUR") {
+                initialCard.balance
+            } else {
+                defaultDisplayCurrency.fromUsdBase(initialCard.balance)
+            }
+            formatEditableAmount(displayAmount, defaultDisplayCurrency)
+        } else {
+            ""
+        }
+        mutableStateOf(initialText)
+    }
+    var selectedColor by remember(initialCard?.id) {
+        mutableStateOf(initialCard?.color ?: CardColorKey.CARD_MINT)
+    }
+    var selectedCustomHex by remember(initialCard?.id) {
+        mutableStateOf(initialCard?.customColorHex.orEmpty())
+    }
+    val initialCustomColor = remember(initialCard?.id, initialCard?.customColorHex) {
+        parseHexColorOrNull(initialCard?.customColorHex.orEmpty())
+    }
+    val initialHsv = remember(initialCustomColor) {
+        if (initialCustomColor != null) {
+            FloatArray(3).also { android.graphics.Color.colorToHSV(initialCustomColor.toArgb(), it) }
+        } else {
+            floatArrayOf(206f, 0.84f, 0.92f)
+        }
+    }
+    var customPickerExpanded by remember(initialCard?.id) {
+        mutableStateOf(
+            initialCard != null &&
+                initialCard.customColorHex.isNotBlank() &&
+                EXTENDED_HEX_SWATCHES.none { it.first.equals(initialCard.customColorHex, ignoreCase = true) }
+        )
+    }
+    var customHue by remember(initialCard?.id) { mutableFloatStateOf(initialHsv[0]) }
+    var customSat by remember(initialCard?.id) { mutableFloatStateOf(initialHsv[1]) }
+    var customVal by remember(initialCard?.id) { mutableFloatStateOf(initialHsv[2].coerceAtLeast(0.16f)) }
+    var customHexInput by remember(initialCard?.id) {
+        mutableStateOf(initialCard?.customColorHex?.takeIf { it.isNotBlank() } ?: "#1597FF")
+    }
+    var customImagePath by remember(initialCard?.id) {
+        mutableStateOf(initialCard?.customImagePath.orEmpty())
+    }
+    var newlySavedTempPaths by remember(initialCard?.id) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    var didSubmit by remember(initialCard?.id) { mutableStateOf(false) }
+    var isProcessingPhoto by remember(initialCard?.id) { mutableStateOf(false) }
+
+    DisposableEffect(initialCard?.id) {
+        onDispose {
+            newlySavedTempPaths.forEach { tempPath ->
+                if (!didSubmit || tempPath != customImagePath) {
+                    CardArtworkStore.deletePath(tempPath)
+                }
+            }
+        }
+    }
 
     fun updateHexFromHsv(h: Float, s: Float, v: Float) {
         val colorInt = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))
@@ -599,10 +734,12 @@ internal fun AddWalletCardSheet(
                 val savedPath = CardArtworkStore.saveFromUri(context, uri)
                 isProcessingPhoto = false
                 if (!savedPath.isNullOrBlank()) {
-                    if (customImagePath.isNotBlank() && customImagePath != savedPath) {
+                    if (customImagePath in newlySavedTempPaths && customImagePath != savedPath) {
                         CardArtworkStore.deletePath(customImagePath)
+                        newlySavedTempPaths = newlySavedTempPaths - customImagePath
                     }
                     customImagePath = savedPath
+                    newlySavedTempPaths = newlySavedTempPaths + savedPath
                 }
             }
         }
@@ -625,14 +762,14 @@ internal fun AddWalletCardSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             VynceModalHeader(
-                title = "Add card or wallet",
+                title = if (isEdit) "Edit card or wallet" else "Add card or wallet",
                 onClose = onDismiss,
-                closeTag = "add_wallet_close"
+                closeTag = "${tagPrefix}_close"
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Wallet / card type",
+                    text = "Wallet / card category",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -649,7 +786,7 @@ internal fun AddWalletCardSheet(
                                         .weight(1f)
                                         .clip(CircleShape)
                                         .clickable { assetKind = id }
-                                        .testTag("add_wallet_kind_$id"),
+                                        .testTag("${tagPrefix}_kind_$id"),
                                     shape = CircleShape,
                                     color = if (active) MaterialTheme.colorScheme.primaryContainer
                                     else VynceTheme.colors.surfaceContainerLow,
@@ -694,7 +831,28 @@ internal fun AddWalletCardSheet(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("add_wallet_name_input")
+                    .testTag("${tagPrefix}_name_input")
+            )
+
+            OutlinedTextField(
+                value = numberText,
+                onValueChange = { numberText = it },
+                label = { Text("Card number or note (optional)") },
+                placeholder = {
+                    Text(
+                        when (assetKind) {
+                            "cash" -> "e.g. Dompet Harian"
+                            "asset" -> "e.g. RDN / Ticker"
+                            "crypto" -> "e.g. Cold Wallet"
+                            else -> "e.g. •••• 4242"
+                        }
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${tagPrefix}_number_input")
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -707,17 +865,24 @@ internal fun AddWalletCardSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    WALLET_CURRENCY_OPTIONS.forEach { (code, label) ->
+                    currencyOptions.forEach { (code, label) ->
                         val active = inputCurrency == code
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(CircleShape)
                                 .clickable {
-                                    inputCurrency = code
-                                    onSelectPrimaryCurrency(code)
+                                    if (inputCurrency != code) {
+                                        val parsedCurrent = parseMoneyInput(valueText, inputCurrency)
+                                        if (parsedCurrent != null && valueText.isNotBlank()) {
+                                            val converted = code.fromUsdBase(inputCurrency.toUsdBase(parsedCurrent))
+                                            valueText = formatEditableAmount(converted, code)
+                                        }
+                                        inputCurrency = code
+                                        onSelectPrimaryCurrency?.invoke(code)
+                                    }
                                 }
-                                .testTag("add_wallet_currency_${code.name.lowercase()}"),
+                                .testTag("${tagPrefix}_currency_${code.name.lowercase()}"),
                             shape = CircleShape,
                             color = if (active) VynceTheme.colors.accent
                             else VynceTheme.colors.surfaceContainerLow,
@@ -732,7 +897,9 @@ internal fun AddWalletCardSheet(
                                     text = label,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (active) VynceTheme.colors.onAccent
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -751,7 +918,7 @@ internal fun AddWalletCardSheet(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("add_wallet_value_input")
+                    .testTag("${tagPrefix}_value_input")
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -772,9 +939,9 @@ internal fun AddWalletCardSheet(
                                 updateHexFromHsv(customHue, customSat, customVal)
                             }
                         },
-                        modifier = Modifier.testTag("add_wallet_custom_color_toggle"),
+                        modifier = Modifier.testTag("${tagPrefix}_custom_color_toggle"),
                         shape = CircleShape,
-                        color = if (customPickerExpanded || (selectedCustomHex.isNotBlank() && EXTENDED_HEX_SWATCHES.none { it.first == selectedCustomHex }))
+                        color = if (customPickerExpanded || (selectedCustomHex.isNotBlank() && EXTENDED_HEX_SWATCHES.none { it.first.equals(selectedCustomHex, ignoreCase = true) }))
                             MaterialTheme.colorScheme.primaryContainer
                         else VynceTheme.colors.surfaceContainerLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -822,7 +989,7 @@ internal fun AddWalletCardSheet(
                                     selectedColor = colorKey
                                     selectedCustomHex = ""
                                 }
-                                .testTag("add_wallet_color_${label.lowercase()}")
+                                .testTag("${tagPrefix}_color_${label.lowercase()}")
                         )
                     }
                     EXTENDED_HEX_SWATCHES.forEach { (hex, label) ->
@@ -848,7 +1015,7 @@ internal fun AddWalletCardSheet(
                                     customSat = hsv[1]
                                     customVal = hsv[2]
                                 }
-                                .testTag("add_wallet_hex_${label.lowercase()}")
+                                .testTag("${tagPrefix}_hex_${label.lowercase()}")
                         )
                     }
                 }
@@ -990,7 +1157,7 @@ internal fun AddWalletCardSheet(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("add_wallet_hex_input")
+                                    .testTag("${tagPrefix}_hex_input")
                             )
                         }
                     }
@@ -1030,7 +1197,7 @@ internal fun AddWalletCardSheet(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
-                            .testTag("add_wallet_photo_button"),
+                            .testTag("${tagPrefix}_photo_button"),
                         shape = CircleShape,
                         color = VynceTheme.colors.surfaceContainerLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -1059,10 +1226,15 @@ internal fun AddWalletCardSheet(
                     if (customImagePath.isNotBlank()) {
                         Surface(
                             onClick = {
-                                CardArtworkStore.deletePath(customImagePath)
+                                if (customImagePath in newlySavedTempPaths) {
+                                    CardArtworkStore.deletePath(customImagePath)
+                                    newlySavedTempPaths = newlySavedTempPaths - customImagePath
+                                }
                                 customImagePath = ""
                             },
-                            modifier = Modifier.height(44.dp),
+                            modifier = Modifier
+                                .height(44.dp)
+                                .testTag("${tagPrefix}_photo_remove_button"),
                             shape = CircleShape,
                             color = VynceTheme.colors.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -1087,13 +1259,17 @@ internal fun AddWalletCardSheet(
                 parseMoneyInput(valueText, inputCurrency)
             }
             VyncePrimaryButton(
-                text = "Add to wallet stack",
+                text = if (isEdit) "Save changes" else "Add to wallet stack",
                 containerColor = VynceTheme.colors.accent,
                 contentColor = VynceTheme.colors.onAccent,
                 enabled = nameText.isNotBlank() && parsedBalance != null && parsedBalance >= 0.0 && !isProcessingPhoto,
                 onClick = {
                     val valNum = parsedBalance ?: return@VyncePrimaryButton
-                    val balanceUsdBase = inputCurrency.toUsdBase(valNum)
+                    val storedBalance = if (inputCurrency == CurrencyCode.EUR) {
+                        valNum
+                    } else {
+                        inputCurrency.toUsdBase(valNum)
+                    }
                     val isCard = assetKind == "card" || assetKind == "emoney" || assetKind == "cash"
                     val type = if (isCard) WalletItemType.CARD else WalletItemType.ASSET
                     val category = when (assetKind) {
@@ -1115,12 +1291,13 @@ internal fun AddWalletCardSheet(
                         "crypto" -> AllocationGroup.CRYPTO
                         else -> AllocationGroup.STOCKS
                     }
-                    onCreate(
+                    didSubmit = true
+                    onSave(
                         type,
                         category,
                         nameText.trim(),
-                        balanceUsdBase,
-                        "",
+                        storedBalance,
+                        numberText.trim(),
                         selectedColor,
                         icon,
                         group,
@@ -1129,7 +1306,7 @@ internal fun AddWalletCardSheet(
                         selectedCustomHex
                     )
                 },
-                modifier = Modifier.testTag("add_wallet_submit_button")
+                modifier = Modifier.testTag("${tagPrefix}_submit_button")
             )
         }
     }

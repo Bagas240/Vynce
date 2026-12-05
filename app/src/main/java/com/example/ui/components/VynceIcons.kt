@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -149,6 +150,7 @@ fun vynceIcon(name: String, filled: Boolean = false): ImageVector {
         "label" -> Icons.AutoMirrored.Outlined.Label
         "category" -> Icons.Outlined.Category
         "delete_outline" -> Icons.Outlined.DeleteOutline
+        "edit" -> Icons.Outlined.Edit
         "refresh" -> Icons.Outlined.Refresh
         else -> Icons.Outlined.AccountBalanceWallet
     }

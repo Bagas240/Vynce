@@ -137,6 +137,7 @@ internal fun AppleWalletDeck(
     onShuffleFrontToBack: (String) -> Unit,
     onSwapPositions: (Int, Int) -> Unit,
     onOpenCardActivity: (WalletCard) -> Unit,
+    onEditCard: (WalletCard) -> Unit,
     onUpdateCardArtwork: (String, String) -> Unit,
     onRequestAddCard: () -> Unit
 ) {
@@ -540,6 +541,7 @@ internal fun AppleWalletDeck(
                                     summary = summary,
                                     uiState = uiState,
                                     fgColor = fgColor,
+                                    onEditCard = onEditCard,
                                     onUpdateCardArtwork = onUpdateCardArtwork
                                 )
                             } else {
@@ -713,6 +715,7 @@ private fun WalletCardBackFace(
     summary: CardFlowSummary,
     uiState: VynceUiState,
     fgColor: Color,
+    onEditCard: (WalletCard) -> Unit,
     onUpdateCardArtwork: (String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -770,6 +773,32 @@ private fun WalletCardBackFace(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
+                    onClick = { onEditCard(card) },
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("wallet_card_edit_button_${card.id}"),
+                    shape = CircleShape,
+                    color = fgColor.copy(alpha = 0.22f),
+                    contentColor = fgColor,
+                    border = BorderStroke(0.8.dp, fgColor.copy(alpha = 0.28f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = vynceIcon("edit"),
+                            contentDescription = "Edit ${card.title}",
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Edit",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+                Surface(
                     onClick = {
                         if (!isProcessingPhoto) {
                             cardPhotoLauncher.launch(
@@ -786,20 +815,20 @@ private fun WalletCardBackFace(
                     border = BorderStroke(0.8.dp, fgColor.copy(alpha = 0.24f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = vynceIcon("image"),
                             contentDescription = "Tambah atau ganti foto kartu",
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = when {
-                                isProcessingPhoto -> "Memuat..."
-                                card.customImagePath.isNotBlank() -> "Ganti foto"
-                                else -> "Tambah foto"
+                                isProcessingPhoto -> "..."
+                                card.customImagePath.isNotBlank() -> "Ganti"
+                                else -> "Foto"
                             },
                             style = MaterialTheme.typography.labelSmall
                         )
