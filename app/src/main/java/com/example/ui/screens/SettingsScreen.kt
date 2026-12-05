@@ -110,6 +110,7 @@ fun SettingsScreen(
     onSetAutoCheckUpdates: (Boolean) -> Unit,
     onSetGithubRepo: (String) -> Unit,
     onCheckUpdatesManual: () -> Unit,
+    onOpenAvailableUpdate: () -> Unit,
     onNavigate: (PageId) -> Unit,
     onRequestExportExcelBytes: suspend () -> ByteArray,
     onRequestExportJson: suspend () -> String,
@@ -327,7 +328,8 @@ fun SettingsScreen(
                             appVersionName = appVersionName,
                             onToggleAutoCheck = onSetAutoCheckUpdates,
                             onEditRepo = { activeModal = SettingsModalKind.UPDATE_REPO },
-                            onCheckNow = onCheckUpdatesManual
+                            onCheckNow = onCheckUpdatesManual,
+                            onOpenAvailableUpdate = onOpenAvailableUpdate
                         )
                     }
                     Column(
@@ -383,7 +385,8 @@ fun SettingsScreen(
                     appVersionName = appVersionName,
                     onToggleAutoCheck = onSetAutoCheckUpdates,
                     onEditRepo = { activeModal = SettingsModalKind.UPDATE_REPO },
-                    onCheckNow = onCheckUpdatesManual
+                    onCheckNow = onCheckUpdatesManual,
+                    onOpenAvailableUpdate = onOpenAvailableUpdate
                 )
             }
         }
@@ -754,8 +757,12 @@ private fun AppUpdatesSection(
     appVersionName: String,
     onToggleAutoCheck: (Boolean) -> Unit,
     onEditRepo: () -> Unit,
-    onCheckNow: () -> Unit
+    onCheckNow: () -> Unit,
+    onOpenAvailableUpdate: () -> Unit
 ) {
+    val availableRelease = uiState.latestAvailableRelease
+    val statusText = uiState.lastUpdateCheckStatus
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = "App updates",
@@ -782,8 +789,51 @@ private fun AppUpdatesSection(
                 onClick = onEditRepo,
                 tag = "settings_update_repo_row"
             )
+            if (availableRelease != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Surface(
+                    onClick = onOpenAvailableUpdate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("settings_open_available_update_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Update tersedia: ${availableRelease.tagName}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "Ketuk untuk mengunduh & memasang pembaruan",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        Icon(
+                            imageVector = vynceIcon("download"),
+                            contentDescription = "Buka popup pembaruan",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Box(modifier = Modifier.padding(16.dp)) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 VyncePrimaryButton(
                     text = if (uiState.isCheckingUpdates) "Checking GitHub..." else "Check for updates now",
                     containerColor = VynceTheme.colors.accent,
@@ -792,6 +842,18 @@ private fun AppUpdatesSection(
                     onClick = onCheckNow,
                     modifier = Modifier.testTag("settings_check_updates_button")
                 )
+                if (!statusText.isNullOrBlank()) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (availableRelease != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.testTag("settings_update_status_text")
+                    )
+                }
             }
         }
     }
@@ -1310,10 +1372,11 @@ private fun UpdateRepoSheet(
                     .fillMaxWidth()
                     .testTag("update_repo_input")
             )
+            val cleanedRepo = com.example.data.update.GitHubReleaseChecker.cleanRepoSlug(repoText)
             VyncePrimaryButton(
                 text = "Save repository",
-                enabled = repoText.contains("/"),
-                onClick = { onSave(repoText) },
+                enabled = cleanedRepo.contains("/") && !cleanedRepo.startsWith("/") && !cleanedRepo.endsWith("/"),
+                onClick = { onSave(cleanedRepo) },
                 modifier = Modifier.testTag("update_repo_save_button")
             )
         }

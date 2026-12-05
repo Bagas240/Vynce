@@ -25,6 +25,7 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.security.AppIntegrityGuard
@@ -196,11 +200,24 @@ private fun AuthenticatedAppContent(
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
     val bottomPopupMargin = if (isExpanded) 24.dp else 90.dp
     var inspectedTransactionId by remember { mutableStateOf<String?>(null) }
     val inspectedTransaction = remember(inspectedTransactionId, uiState.transactions) {
         inspectedTransactionId?.let { id -> uiState.transactions.firstOrNull { it.id == id } }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     val nfcReaderSession = rememberEmoneyNfcReaderSession(
@@ -335,6 +352,7 @@ private fun AuthenticatedAppContent(
                         onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                         onSetGithubRepo = viewModel::setGithubRepo,
                         onCheckUpdatesManual = viewModel::checkForUpdatesManual,
+                        onOpenAvailableUpdate = viewModel::reopenAvailableUpdatePopup,
                         onNavigate = viewModel::setActivePage,
                         onRequestExportExcelBytes = viewModel::getExportExcelBytes,
                         onRequestExportJson = viewModel::getExportJson,

@@ -79,3 +79,9 @@
     <init>(...);
 }
 -keep,allowobfuscation @androidx.room.Dao interface *
+
+# 7. Keep GitHub release payload models intact for kotlinx.serialization
+-keep,allowobfuscation class com.example.data.update.GitHubLatestReleasePayload { *; }
+-keep,allowobfuscation class com.example.data.update.GitHubReleaseAssetPayload { *; }
+-keep,allowobfuscation class com.example.data.update.GitHubLatestReleasePayload$Companion { *; }
+-keep,allowobfuscation class com.example.data.update.GitHubReleaseAssetPayload$Companion { *; }

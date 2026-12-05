@@ -74,6 +74,8 @@ data class VynceUiState(
     val pinLockoutRemainingSec: Int = 0,
     val streakCelebrationDays: Int? = null,
     val activeUpdateRelease: GitHubReleaseInfo? = null,
+    val latestAvailableRelease: GitHubReleaseInfo? = null,
+    val lastUpdateCheckStatus: String? = null,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle
 ) {
     val unreadCount: Int = notifications.count { !it.read }
@@ -149,6 +151,8 @@ class VynceViewModel(
         val pinLockoutRemainingSec: Int = 0,
         val streakCelebrationDays: Int? = null,
         val activeUpdateRelease: GitHubReleaseInfo? = null,
+        val latestAvailableRelease: GitHubReleaseInfo? = null,
+        val lastUpdateCheckStatus: String? = null,
         val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle
     )
 
@@ -158,6 +162,9 @@ class VynceViewModel(
     private var toastJob: Job? = null
     private var lockoutJob: Job? = null
     private var downloadJob: Job? = null
+    private var autoUpdateJob: Job? = null
+    private var hasCheckedUpdatesThisSession: Boolean = false
+    private var dismissedUpdateTag: String? = null
 
     val uiState: StateFlow<VynceUiState> = combine(
         repository.stateFlow,
@@ -187,6 +194,8 @@ class VynceViewModel(
             pinLockoutRemainingSec = nav.pinLockoutRemainingSec,
             streakCelebrationDays = nav.streakCelebrationDays,
             activeUpdateRelease = nav.activeUpdateRelease,
+            latestAvailableRelease = nav.latestAvailableRelease,
+            lastUpdateCheckStatus = nav.lastUpdateCheckStatus,
             updateDownloadState = nav.updateDownloadState
         )
     }.stateIn(
@@ -305,15 +314,46 @@ class VynceViewModel(
         return ok
     }
 
-    private fun triggerAutoUpdateCheckIfDue() {
-        viewModelScope.launch {
-            val result = repository.checkForGitHubUpdates(currentVersion = appVersionName, manual = false)
-            if (result is UpdateCheckResult.UpdateAvailable) {
-                navModalState.update {
-                    it.copy(
-                        activeUpdateRelease = result.release,
-                        updateDownloadState = UpdateDownloadState.Idle
-                    )
+    fun onAppResumed() {
+        if (navModalState.value.authStage == AuthStage.AUTHENTICATED) {
+            triggerAutoUpdateCheckIfDue(bypassInterval = false)
+        }
+    }
+
+    private fun triggerAutoUpdateCheckIfDue(bypassInterval: Boolean = false) {
+        if (autoUpdateJob?.isActive == true || navModalState.value.isCheckingUpdates) return
+        val shouldBypass = bypassInterval || !hasCheckedUpdatesThisSession
+        autoUpdateJob = viewModelScope.launch {
+            val result = repository.checkForGitHubUpdates(
+                currentVersion = appVersionName,
+                manual = false,
+                bypassInterval = shouldBypass
+            )
+            hasCheckedUpdatesThisSession = true
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val alreadyDismissed = dismissedUpdateTag == result.release.tagName
+                    navModalState.update {
+                        it.copy(
+                            latestAvailableRelease = result.release,
+                            lastUpdateCheckStatus = "Tersedia versi ${result.release.tagName}",
+                            activeUpdateRelease = if (alreadyDismissed) it.activeUpdateRelease else result.release,
+                            updateDownloadState = if (alreadyDismissed) it.updateDownloadState else UpdateDownloadState.Idle
+                        )
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    navModalState.update {
+                        it.copy(
+                            latestAvailableRelease = null,
+                            lastUpdateCheckStatus = "Versi v$appVersionName sudah terbaru"
+                        )
+                    }
+                }
+                is UpdateCheckResult.Unavailable -> {
+                    navModalState.update {
+                        it.copy(lastUpdateCheckStatus = result.reason)
+                    }
                 }
             }
         }
@@ -321,29 +361,64 @@ class VynceViewModel(
 
     fun checkForUpdatesManual() {
         if (navModalState.value.isCheckingUpdates) return
+        autoUpdateJob?.cancel()
+        dismissedUpdateTag = null
         viewModelScope.launch {
-            navModalState.update { it.copy(isCheckingUpdates = true) }
+            navModalState.update {
+                it.copy(
+                    isCheckingUpdates = true,
+                    lastUpdateCheckStatus = "Memeriksa rilis terbaru di GitHub..."
+                )
+            }
             val result = repository.checkForGitHubUpdates(
                 currentVersion = appVersionName,
                 manual = true
             )
-            navModalState.update { it.copy(isCheckingUpdates = false) }
+            hasCheckedUpdatesThisSession = true
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     navModalState.update {
                         it.copy(
+                            isCheckingUpdates = false,
+                            latestAvailableRelease = result.release,
                             activeUpdateRelease = result.release,
+                            lastUpdateCheckStatus = "Tersedia versi ${result.release.tagName}",
                             updateDownloadState = UpdateDownloadState.Idle
                         )
                     }
                 }
                 is UpdateCheckResult.UpToDate -> {
-                    showToast("Vynce v$appVersionName is up to date.")
+                    val status = "Vynce v$appVersionName sudah versi terbaru."
+                    navModalState.update {
+                        it.copy(
+                            isCheckingUpdates = false,
+                            latestAvailableRelease = null,
+                            lastUpdateCheckStatus = status
+                        )
+                    }
+                    showToast(status)
                 }
                 is UpdateCheckResult.Unavailable -> {
+                    navModalState.update {
+                        it.copy(
+                            isCheckingUpdates = false,
+                            lastUpdateCheckStatus = result.reason
+                        )
+                    }
                     showToast(result.reason)
                 }
             }
+        }
+    }
+
+    fun reopenAvailableUpdatePopup() {
+        val available = navModalState.value.latestAvailableRelease ?: return
+        dismissedUpdateTag = null
+        navModalState.update {
+            it.copy(
+                activeUpdateRelease = available,
+                updateDownloadState = UpdateDownloadState.Idle
+            )
         }
     }
 
@@ -398,6 +473,7 @@ class VynceViewModel(
 
     fun dismissUpdatePopup() {
         downloadJob?.cancel()
+        dismissedUpdateTag = navModalState.value.activeUpdateRelease?.tagName
         navModalState.update {
             it.copy(
                 activeUpdateRelease = null,
@@ -413,15 +489,32 @@ class VynceViewModel(
     fun setAutoCheckUpdates(enabled: Boolean) {
         viewModelScope.launch {
             repository.updateSettings { it.copy(autoCheckUpdates = enabled) }
+            if (enabled && navModalState.value.authStage == AuthStage.AUTHENTICATED) {
+                triggerAutoUpdateCheckIfDue(bypassInterval = true)
+            }
         }
     }
 
     fun setGithubRepo(repoSlug: String) {
-        val cleaned = repoSlug.trim().removePrefix("https://github.com/").trim('/')
-        if (cleaned.isEmpty()) return
+        val cleaned = GitHubReleaseChecker.cleanRepoSlug(repoSlug)
+        if (!cleaned.contains("/")) {
+            showToast("Format repositori harus owner/repo.")
+            return
+        }
         viewModelScope.launch {
+            dismissedUpdateTag = null
+            navModalState.update {
+                it.copy(
+                    latestAvailableRelease = null,
+                    activeUpdateRelease = null,
+                    lastUpdateCheckStatus = null
+                )
+            }
             repository.updateSettings { it.copy(githubRepo = cleaned, lastUpdateCheckMs = 0L) }
-            showToast("Release repository updated.")
+            showToast("Sumber rilis diperbarui ke $cleaned.")
+            if (navModalState.value.authStage == AuthStage.AUTHENTICATED) {
+                checkForUpdatesManual()
+            }
         }
     }
 

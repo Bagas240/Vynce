@@ -723,4 +723,107 @@ class VynceCoreTests {
         assertEquals(1000.0, computed.walletFlows.first().inflow, 0.01)
         assertEquals(300.0, computed.walletFlows.first().outflow, 0.01)
     }
+
+    @Test
+    fun githubReleaseCheckerHandlesNullFieldsPrereleasesAndWebFallback() {
+        assertEquals(
+            "Bagas240/Vynce",
+            GitHubReleaseChecker.cleanRepoSlug("  https://github.com/Bagas240/Vynce.git/ ")
+        )
+        assertEquals(
+            "Bagas240/Vynce",
+            GitHubReleaseChecker.cleanRepoSlug("github.com/Bagas240/Vynce")
+        )
+
+        val nullableJson = """
+            {
+              "tag_name": "v1.1.1.6",
+              "name": null,
+              "html_url": "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.6",
+              "published_at": null,
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "vynce-1.1.1.6-release.apk",
+                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.6/vynce-1.1.1.6-release.apk",
+                  "size": 9100000,
+                  "content_type": null
+                }
+              ]
+            }
+        """.trimIndent()
+        val nullFieldResult = GitHubReleaseChecker.parseReleaseCheckResponse(
+            body = nullableJson,
+            repoSlug = "bagas240/vynce",
+            currentVersion = "1.1.1.5"
+        )
+        assertTrue(nullFieldResult is com.example.data.update.UpdateCheckResult.UpdateAvailable)
+        val release = (nullFieldResult as com.example.data.update.UpdateCheckResult.UpdateAvailable).release
+        assertEquals("v1.1.1.6", release.tagName)
+        assertEquals("Vynce v1.1.1.6", release.releaseName)
+        assertEquals("vynce-1.1.1.6-release.apk", release.apkFileName)
+        assertNotNull(release.apkDownloadUrl)
+
+        val prereleaseListJson = """
+            [
+              {
+                "tag_name": "v1.1.2.0-draft",
+                "draft": true,
+                "prerelease": false,
+                "assets": []
+              },
+              {
+                "tag_name": "v1.1.1.7-beta1",
+                "name": null,
+                "html_url": "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.7-beta1",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "app-release.apk",
+                    "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.7-beta1/app-release.apk",
+                    "size": 8800000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val listResult = GitHubReleaseChecker.parseReleaseListResponse(
+            body = prereleaseListJson,
+            repoSlug = "bagas240/vynce",
+            currentVersion = "1.1.1.5"
+        )
+        assertTrue(listResult is com.example.data.update.UpdateCheckResult.UpdateAvailable)
+        assertEquals(
+            "v1.1.1.7-beta1",
+            (listResult as com.example.data.update.UpdateCheckResult.UpdateAvailable).release.tagName
+        )
+
+        assertEquals(
+            "v1.1.1.6",
+            GitHubReleaseChecker.extractTagFromReleaseRedirect("https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.6")
+        )
+        assertNull(
+            GitHubReleaseChecker.extractTagFromReleaseRedirect("https://github.com/Bagas240/Vynce/releases")
+        )
+
+        val expandedAssetsHtml = """
+            <ul>
+              <li><a href="/Bagas240/Vynce/releases/download/v1.1.1.6/app-debug.apk">app-debug.apk</a></li>
+              <li><a href="/Bagas240/Vynce/releases/download/v1.1.1.6/Vynce-v1.1.1.6-release.apk">Vynce-v1.1.1.6-release.apk</a></li>
+              <li><a href="https://evil.example.com/Bagas240/Vynce/releases/download/v1.1.1.6/evil-release.apk">evil</a></li>
+            </ul>
+        """.trimIndent()
+        val webApk = GitHubReleaseChecker.extractPreferredApkFromExpandedAssetsHtml(
+            html = expandedAssetsHtml,
+            repoSlug = "bagas240/vynce"
+        )
+        assertNotNull(webApk)
+        assertEquals(
+            "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.6/Vynce-v1.1.1.6-release.apk",
+            webApk!!.first
+        )
+        assertEquals("Vynce-v1.1.1.6-release.apk", webApk.second)
+    }
 }

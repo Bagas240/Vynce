@@ -119,10 +119,16 @@ class VynceRepository(private val database: VynceDatabase) {
                 val existingSettings = dao.getSettingsOnce()
                 if (existingSettings == null) {
                     dao.upsertSettings(VynceDefaults.initialSettings.toEntity())
-                } else if (existingSettings.githubRepo.equals("Bagas240/hhhhhhhhhhhhhhh", ignoreCase = true) ||
-                    existingSettings.githubRepo.isBlank()
-                ) {
-                    dao.upsertSettings(existingSettings.copy(githubRepo = AppSettings.DEFAULT_GITHUB_REPO))
+                } else {
+                    val cleanedRepo = GitHubReleaseChecker.cleanRepoSlug(existingSettings.githubRepo)
+                    if (cleanedRepo.equals("Bagas240/hhhhhhhhhhhhhhh", ignoreCase = true) ||
+                        cleanedRepo.isBlank() ||
+                        !cleanedRepo.contains("/")
+                    ) {
+                        dao.upsertSettings(existingSettings.copy(githubRepo = AppSettings.DEFAULT_GITHUB_REPO))
+                    } else if (cleanedRepo != existingSettings.githubRepo) {
+                        dao.upsertSettings(existingSettings.copy(githubRepo = cleanedRepo))
+                    }
                 }
                 val existingCards = dao.getCardsOnce().map { it.toDomain() }
                 if (existingCards.none {
@@ -943,19 +949,27 @@ class VynceRepository(private val database: VynceDatabase) {
 
     suspend fun checkForGitHubUpdates(
         currentVersion: String,
-        manual: Boolean
+        manual: Boolean,
+        bypassInterval: Boolean = false
     ): UpdateCheckResult {
         val settings = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
         if (!manual && !settings.autoCheckUpdates) {
             return UpdateCheckResult.UpToDate(currentVersion)
         }
         val now = System.currentTimeMillis()
-        if (!manual && now - settings.lastUpdateCheckMs < GitHubReleaseChecker.CHECK_INTERVAL_MS) {
+        if (!manual &&
+            !bypassInterval &&
+            settings.lastUpdateCheckMs in 1..now &&
+            now - settings.lastUpdateCheckMs < GitHubReleaseChecker.CHECK_INTERVAL_MS
+        ) {
             return UpdateCheckResult.UpToDate(currentVersion)
         }
 
+        val targetRepo = GitHubReleaseChecker.cleanRepoSlug(settings.githubRepo)
+            .ifBlank { AppSettings.DEFAULT_GITHUB_REPO }
+
         val result = GitHubReleaseChecker.checkLatestRelease(
-            repoSlug = settings.githubRepo,
+            repoSlug = targetRepo,
             currentVersion = currentVersion
         )
 

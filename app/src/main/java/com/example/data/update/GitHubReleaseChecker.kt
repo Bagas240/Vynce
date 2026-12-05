@@ -11,6 +11,8 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 data class GitHubReleaseInfo(
@@ -36,18 +38,18 @@ sealed interface ApkDownloadResult {
 
 @Serializable
 private data class GitHubReleaseAssetPayload(
-    val name: String = "",
-    @SerialName("browser_download_url") val browserDownloadUrl: String = "",
+    val name: String? = null,
+    @SerialName("browser_download_url") val browserDownloadUrl: String? = null,
     val size: Long = 0L,
-    @SerialName("content_type") val contentType: String = ""
+    @SerialName("content_type") val contentType: String? = null
 )
 
 @Serializable
 private data class GitHubLatestReleasePayload(
-    @SerialName("tag_name") val tagName: String = "",
-    val name: String = "",
-    @SerialName("html_url") val htmlUrl: String = "",
-    @SerialName("published_at") val publishedAt: String = "",
+    @SerialName("tag_name") val tagName: String? = null,
+    val name: String? = null,
+    @SerialName("html_url") val htmlUrl: String? = null,
+    @SerialName("published_at") val publishedAt: String? = null,
     val draft: Boolean = false,
     val prerelease: Boolean = false,
     val assets: List<GitHubReleaseAssetPayload> = emptyList()
@@ -58,42 +60,143 @@ private data class GitHubLatestReleasePayload(
  * Strictly validates HTTPS URLs to GitHub / GitHub release asset hosts before downloading.
  */
 object GitHubReleaseChecker {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        isLenient = true
+        explicitNulls = false
+    }
     private val repoSlugRegex = Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
     private val versionNumberRegex = Regex("\\d+")
-    private const val MAX_RESPONSE_CHARS = 131_072
+    private val hrefApkRegex = Regex("href\\s*=\\s*\"([^\"]+\\.apk(?:\\?[^\"]*)?)\"", RegexOption.IGNORE_CASE)
+    private const val MAX_RESPONSE_CHARS = 1_048_576
     private const val MAX_APK_BYTES = 120L * 1024L * 1024L // 120 MB safety ceiling
     private const val MAX_REDIRECTS = 5
 
-    const val CHECK_INTERVAL_MS: Long = 2L * 60L * 60L * 1000L // 2 hours for timely release discovery with low battery use
+    const val CHECK_INTERVAL_MS: Long = 5L * 60L * 1000L // 5 minutes between background foreground checks
+
+    fun cleanRepoSlug(raw: String): String {
+        val trimmed = raw.trim()
+            .substringBefore('?')
+            .substringBefore('#')
+        val withoutHost = when {
+            trimmed.startsWith("https://github.com/", ignoreCase = true) ->
+                trimmed.substring("https://github.com/".length)
+            trimmed.startsWith("http://github.com/", ignoreCase = true) ->
+                trimmed.substring("http://github.com/".length)
+            trimmed.startsWith("github.com/", ignoreCase = true) ->
+                trimmed.substring("github.com/".length)
+            else -> trimmed
+        }.trim('/')
+        val withoutGit = if (withoutHost.endsWith(".git", ignoreCase = true)) {
+            withoutHost.dropLast(4)
+        } else {
+            withoutHost
+        }
+        return withoutGit.trim('/')
+    }
 
     suspend fun checkLatestRelease(
         repoSlug: String,
         currentVersion: String
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val cleanRepo = repoSlug.trim().removePrefix("https://github.com/").trim('/')
+        val cleanRepo = cleanRepoSlug(repoSlug)
         if (!repoSlugRegex.matches(cleanRepo)) {
             return@withContext UpdateCheckResult.Unavailable("Format repositori GitHub tidak valid.")
         }
 
-        val apiUrl = "https://api.github.com/repos/$cleanRepo/releases/latest"
+        val latestApiUrl = "https://api.github.com/repos/$cleanRepo/releases/latest"
+        val latestResponse = executeGetText(latestApiUrl, currentVersion)
+
+        when (latestResponse) {
+            is HttpTextResponse.Success -> {
+                return@withContext runCatching {
+                    parseReleaseCheckResponse(
+                        body = latestResponse.body,
+                        repoSlug = cleanRepo,
+                        currentVersion = currentVersion
+                    )
+                }.getOrElse {
+                    checkLatestViaGitHubWebRedirect(cleanRepo, currentVersion)
+                        ?: UpdateCheckResult.Unavailable("Gagal membaca data rilis GitHub.")
+                }
+            }
+            is HttpTextResponse.HttpError -> {
+                if (latestResponse.code == HttpURLConnection.HTTP_NOT_FOUND) {
+                    // /releases/latest returns 404 both when repo has only prereleases AND when no releases exist.
+                    val listApiUrl = "https://api.github.com/repos/$cleanRepo/releases?per_page=10"
+                    when (val listResponse = executeGetText(listApiUrl, currentVersion)) {
+                        is HttpTextResponse.Success -> {
+                            return@withContext runCatching {
+                                parseReleaseListResponse(
+                                    body = listResponse.body,
+                                    repoSlug = cleanRepo,
+                                    currentVersion = currentVersion
+                                )
+                            }.getOrElse {
+                                UpdateCheckResult.Unavailable("Gagal membaca daftar rilis GitHub.")
+                            }
+                        }
+                        is HttpTextResponse.HttpError -> {
+                            if (listResponse.code == HttpURLConnection.HTTP_NOT_FOUND) {
+                                return@withContext UpdateCheckResult.Unavailable(
+                                    "Repositori $cleanRepo tidak ditemukan atau bersifat privat."
+                                )
+                            }
+                            checkLatestViaGitHubWebRedirect(cleanRepo, currentVersion)?.let { return@withContext it }
+                            return@withContext UpdateCheckResult.Unavailable(
+                                "Cek GitHub mengembalikan HTTP ${listResponse.code}."
+                            )
+                        }
+                        is HttpTextResponse.NetworkFailure -> {
+                            checkLatestViaGitHubWebRedirect(cleanRepo, currentVersion)?.let { return@withContext it }
+                            return@withContext UpdateCheckResult.Unavailable("Offline atau gagal menghubungi GitHub.")
+                        }
+                    }
+                } else {
+                    // e.g. 403 rate limit / 429 / 5xx -> fall back to github.com web redirect which has no 60/hr API cap
+                    checkLatestViaGitHubWebRedirect(cleanRepo, currentVersion)?.let { return@withContext it }
+                    val reason = if (latestResponse.code == HttpURLConnection.HTTP_FORBIDDEN || latestResponse.code == 429) {
+                        "Batas permintaan API GitHub tercapai. Coba lagi sebentar lagi."
+                    } else {
+                        "Cek GitHub mengembalikan HTTP ${latestResponse.code}."
+                    }
+                    return@withContext UpdateCheckResult.Unavailable(reason)
+                }
+            }
+            is HttpTextResponse.NetworkFailure -> {
+                checkLatestViaGitHubWebRedirect(cleanRepo, currentVersion)?.let { return@withContext it }
+                return@withContext UpdateCheckResult.Unavailable("Offline atau gagal menghubungi GitHub.")
+            }
+        }
+    }
+
+    private sealed interface HttpTextResponse {
+        data class Success(val body: String) : HttpTextResponse
+        data class HttpError(val code: Int) : HttpTextResponse
+        data object NetworkFailure : HttpTextResponse
+    }
+
+    private fun executeGetText(
+        urlString: String,
+        currentVersion: String,
+        acceptHeader: String = "application/vnd.github+json"
+    ): HttpTextResponse {
         var connection: HttpURLConnection? = null
-        try {
-            connection = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+        return try {
+            connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 5000
-                useCaches = true
-                setRequestProperty("Accept", "application/vnd.github+json")
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                useCaches = false
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Accept", acceptHeader)
                 setRequestProperty("User-Agent", "Vynce-Android/$currentVersion")
             }
 
             val code = connection.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                return@withContext UpdateCheckResult.UpToDate(currentVersion)
-            }
             if (code !in 200..299) {
-                return@withContext UpdateCheckResult.Unavailable("Cek GitHub mengembalikan HTTP $code.")
+                return HttpTextResponse.HttpError(code)
             }
 
             val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
@@ -107,20 +210,116 @@ object GitHubReleaseChecker {
                 }
                 out.toString()
             }
-            if (body.isBlank()) {
-                return@withContext UpdateCheckResult.Unavailable("Respons kosong dari GitHub.")
-            }
-
-            parseReleaseCheckResponse(
-                body = body,
-                repoSlug = cleanRepo,
-                currentVersion = currentVersion
-            )
+            if (body.isBlank()) HttpTextResponse.NetworkFailure else HttpTextResponse.Success(body)
         } catch (_: Exception) {
-            UpdateCheckResult.Unavailable("Offline atau gagal menghubungi GitHub.")
+            HttpTextResponse.NetworkFailure
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun checkLatestViaGitHubWebRedirect(
+        cleanRepo: String,
+        currentVersion: String
+    ): UpdateCheckResult? {
+        var connection: HttpURLConnection? = null
+        return try {
+            val latestWebUrl = "https://github.com/$cleanRepo/releases/latest"
+            connection = (URL(latestWebUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                useCaches = false
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("User-Agent", "Vynce-Android/$currentVersion")
+            }
+
+            val code = connection.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return UpdateCheckResult.Unavailable("Repositori $cleanRepo tidak ditemukan atau bersifat privat.")
+            }
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location")?.trim().orEmpty()
+                val tag = extractTagFromReleaseRedirect(location)
+                if (tag == null) {
+                    // Redirected to /releases (no published release yet)
+                    return UpdateCheckResult.UpToDate(currentVersion)
+                }
+                if (!isNewerVersion(tag, currentVersion)) {
+                    return UpdateCheckResult.UpToDate(currentVersion)
+                }
+                val releaseUrl = sanitizeGitHubReleaseUrl(
+                    URI(latestWebUrl).resolve(location).toString(),
+                    cleanRepo
+                ) ?: "https://github.com/$cleanRepo/releases/tag/$tag"
+
+                val apkInfo = fetchApkAssetFromExpandedAssets(cleanRepo, tag, currentVersion)
+                return UpdateCheckResult.UpdateAvailable(
+                    GitHubReleaseInfo(
+                        tagName = tag,
+                        releaseName = "Vynce $tag",
+                        releaseUrl = releaseUrl,
+                        publishedAt = "",
+                        apkDownloadUrl = apkInfo?.first,
+                        apkFileName = apkInfo?.second,
+                        apkSizeBytes = 0L
+                    )
+                )
+            }
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    internal fun extractTagFromReleaseRedirect(location: String): String? {
+        if (location.isBlank()) return null
+        val marker = "/releases/tag/"
+        val idx = location.indexOf(marker, ignoreCase = true)
+        if (idx < 0) return null
+        val rawTag = location.substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim('/')
+        return rawTag.takeIf { it.isNotBlank() }
+    }
+
+    private fun fetchApkAssetFromExpandedAssets(
+        cleanRepo: String,
+        tag: String,
+        currentVersion: String
+    ): Pair<String, String>? {
+        val encodedTag = runCatching { URLEncoder.encode(tag, "UTF-8").replace("+", "%20") }.getOrElse { tag }
+        val expandedUrl = "https://github.com/$cleanRepo/releases/expanded_assets/$encodedTag"
+        val response = executeGetText(expandedUrl, currentVersion, acceptHeader = "text/html")
+        val html = (response as? HttpTextResponse.Success)?.body ?: return null
+        return extractPreferredApkFromExpandedAssetsHtml(html, cleanRepo)
+    }
+
+    internal fun extractPreferredApkFromExpandedAssetsHtml(
+        html: String,
+        repoSlug: String
+    ): Pair<String, String>? {
+        val candidates = hrefApkRegex.findAll(html).mapNotNull { match ->
+            val rawHref = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (rawHref.isEmpty()) return@mapNotNull null
+            val fullUrl = when {
+                rawHref.startsWith("https://", ignoreCase = true) -> rawHref
+                rawHref.startsWith("/") -> "https://github.com$rawHref"
+                else -> return@mapNotNull null
+            }
+            val verified = sanitizeGitHubAssetUrl(fullUrl) ?: return@mapNotNull null
+            if (!verified.contains("/releases/download/", ignoreCase = true)) return@mapNotNull null
+            if (sanitizeGitHubReleaseUrl(verified, repoSlug) == null) return@mapNotNull null
+            val fileName = verified.substringAfterLast('/').substringBefore('?')
+            verified to fileName
+        }.toList()
+
+        return candidates.firstOrNull { it.second.contains("release", ignoreCase = true) }
+            ?: candidates.firstOrNull()
     }
 
     internal fun parseReleaseCheckResponse(
@@ -129,26 +328,50 @@ object GitHubReleaseChecker {
         currentVersion: String
     ): UpdateCheckResult {
         val payload = json.decodeFromString<GitHubLatestReleasePayload>(body)
-        if (payload.draft || payload.prerelease || payload.tagName.isBlank()) {
+        return evaluateReleasePayload(payload, repoSlug, currentVersion, allowPrerelease = false)
+    }
+
+    internal fun parseReleaseListResponse(
+        body: String,
+        repoSlug: String,
+        currentVersion: String
+    ): UpdateCheckResult {
+        val list = json.decodeFromString<List<GitHubLatestReleasePayload>>(body)
+        val nonDraft = list.filter { !it.draft && !it.tagName.isNullOrBlank() }
+        val preferred = nonDraft.firstOrNull { !it.prerelease } ?: nonDraft.firstOrNull()
+            ?: return UpdateCheckResult.UpToDate(currentVersion)
+        return evaluateReleasePayload(preferred, repoSlug, currentVersion, allowPrerelease = true)
+    }
+
+    private fun evaluateReleasePayload(
+        payload: GitHubLatestReleasePayload,
+        repoSlug: String,
+        currentVersion: String,
+        allowPrerelease: Boolean
+    ): UpdateCheckResult {
+        val tag = payload.tagName?.trim().orEmpty()
+        if (payload.draft || (!allowPrerelease && payload.prerelease) || tag.isEmpty()) {
             return UpdateCheckResult.UpToDate(currentVersion)
         }
 
-        val safeUrl = sanitizeGitHubReleaseUrl(payload.htmlUrl, repoSlug)
+        val safeUrl = payload.htmlUrl?.let { sanitizeGitHubReleaseUrl(it, repoSlug) }
             ?: "https://github.com/$repoSlug/releases/latest"
 
         val apkAsset = selectPreferredApkAsset(payload.assets, repoSlug)
-        val safeApkUrl = apkAsset?.let { sanitizeGitHubAssetUrl(it.browserDownloadUrl) }
+        val rawApkUrl = apkAsset?.browserDownloadUrl?.trim().orEmpty()
+        val safeApkUrl = if (rawApkUrl.isNotEmpty()) sanitizeGitHubAssetUrl(rawApkUrl) else null
+        val apkName = apkAsset?.name?.trim()?.takeIf { it.isNotEmpty() }
 
-        return if (isNewerVersion(payload.tagName, currentVersion)) {
+        return if (isNewerVersion(tag, currentVersion)) {
             UpdateCheckResult.UpdateAvailable(
                 GitHubReleaseInfo(
-                    tagName = payload.tagName,
-                    releaseName = payload.name.ifBlank { "Vynce ${payload.tagName}" },
+                    tagName = tag,
+                    releaseName = payload.name?.trim().orEmpty().ifBlank { "Vynce $tag" },
                     releaseUrl = safeUrl,
-                    publishedAt = payload.publishedAt,
+                    publishedAt = payload.publishedAt?.trim().orEmpty(),
                     apkDownloadUrl = safeApkUrl,
-                    apkFileName = if (safeApkUrl != null) apkAsset.name else null,
-                    apkSizeBytes = if (safeApkUrl != null) apkAsset.size.coerceAtLeast(0L) else 0L
+                    apkFileName = if (safeApkUrl != null) apkName else null,
+                    apkSizeBytes = if (safeApkUrl != null) (apkAsset?.size?.coerceAtLeast(0L) ?: 0L) else 0L
                 )
             )
         } else {
@@ -161,10 +384,12 @@ object GitHubReleaseChecker {
         repoSlug: String
     ): GitHubReleaseAssetPayload? {
         val validApks = assets.filter { asset ->
-            asset.name.endsWith(".apk", ignoreCase = true) &&
-                sanitizeGitHubReleaseUrl(asset.browserDownloadUrl, repoSlug) != null
+            val assetName = asset.name?.trim().orEmpty()
+            val url = asset.browserDownloadUrl?.trim().orEmpty()
+            assetName.endsWith(".apk", ignoreCase = true) &&
+                (sanitizeGitHubReleaseUrl(url, repoSlug) != null || sanitizeGitHubAssetUrl(url) != null)
         }
-        return validApks.firstOrNull { it.name.contains("release", ignoreCase = true) }
+        return validApks.firstOrNull { (it.name ?: "").contains("release", ignoreCase = true) }
             ?: validApks.firstOrNull()
     }
 
@@ -206,6 +431,7 @@ object GitHubReleaseChecker {
                     requestMethod = "GET"
                     connectTimeout = 10_000
                     readTimeout = 20_000
+                    useCaches = false
                     setRequestProperty("Accept", "application/octet-stream")
                     setRequestProperty("User-Agent", "Vynce-Android-Updater")
                 }
@@ -310,9 +536,10 @@ object GitHubReleaseChecker {
             if (!uri.host.equals("github.com", ignoreCase = true)) return null
             val path = uri.path ?: return null
             if (expectedRepo != null) {
-                if (!path.startsWith("/$expectedRepo/")) return null
+                val cleanExpected = cleanRepoSlug(expectedRepo).lowercase(Locale.US)
+                if (!path.lowercase(Locale.US).startsWith("/$cleanExpected/")) return null
             } else {
-                if (!path.contains("/releases")) return null
+                if (!path.contains("/releases", ignoreCase = true)) return null
             }
             uri.toString()
         } catch (_: Exception) {
@@ -324,7 +551,7 @@ object GitHubReleaseChecker {
         return try {
             val uri = URI(rawUrl.trim())
             if (!uri.scheme.equals("https", ignoreCase = true)) return null
-            val host = uri.host?.lowercase() ?: return null
+            val host = uri.host?.lowercase(Locale.US) ?: return null
             val allowed = host == "github.com" ||
                 host == "release-assets.githubusercontent.com" ||
                 host == "objects.githubusercontent.com" ||
