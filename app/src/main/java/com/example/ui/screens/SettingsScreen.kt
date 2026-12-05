@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -64,6 +65,7 @@ import com.example.model.ThemeMode
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
 import com.example.ui.VynceUiState
+import com.example.ui.components.ProfilePhotoCropModal
 import com.example.ui.components.VynceAvatarBadge
 import com.example.ui.components.VynceHeroCard
 import com.example.ui.components.VynceModalHeader
@@ -122,6 +124,33 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     var activeModal by remember { mutableStateOf<SettingsModalKind?>(null) }
+    var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isSavingAvatar by remember { mutableStateOf(false) }
+
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val decoded = ProfileAvatarStore.decodePreviewFromUri(context, uri)
+                if (decoded != null) {
+                    val previous = pendingCropBitmap
+                    pendingCropBitmap = decoded
+                    if (previous != null && previous !== decoded && !previous.isRecycled) {
+                        previous.recycle()
+                    }
+                } else {
+                    onShowToast("Gagal memuat gambar profil. Coba pilih foto lain.")
+                }
+            }
+        }
+    }
+
+    fun launchAvatarPicker() {
+        avatarPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
 
     val exportExcelLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(
@@ -229,7 +258,9 @@ fun SettingsScreen(
                             avatarBitmap = heroAvatar,
                             size = 52.dp,
                             cornerRadius = 26.dp,
-                            fontSize = 18.sp
+                            fontSize = 18.sp,
+                            showCameraBadge = true,
+                            onClick = ::launchAvatarPicker
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -390,6 +421,7 @@ fun SettingsScreen(
     when (activeModal) {
         SettingsModalKind.PERSONAL -> PersonalDetailsSheet(
             uiState = uiState,
+            onPickAvatarPhoto = ::launchAvatarPicker,
             onDismiss = { activeModal = null },
             onSave = { name, username, email, phone, tax ->
                 onUpdateProfile(name, username, email, phone, tax)
@@ -449,6 +481,41 @@ fun SettingsScreen(
         )
         null -> Unit
     }
+
+    ProfilePhotoCropModal(
+        sourceBitmap = pendingCropBitmap,
+        isSaving = isSavingAvatar,
+        onCancel = {
+            val toRecycle = pendingCropBitmap
+            pendingCropBitmap = null
+            if (toRecycle != null && !toRecycle.isRecycled) {
+                toRecycle.recycle()
+            }
+        },
+        onConfirmCrop = { zoom, panX, panY, viewportPx ->
+            val targetBitmap = pendingCropBitmap ?: return@ProfilePhotoCropModal
+            scope.launch {
+                isSavingAvatar = true
+                val ok = ProfileAvatarStore.saveCroppedBitmap(
+                    context = context,
+                    source = targetBitmap,
+                    zoom = zoom,
+                    panX = panX,
+                    panY = panY,
+                    viewportSizePx = viewportPx
+                )
+                isSavingAvatar = false
+                pendingCropBitmap = null
+                if (!targetBitmap.isRecycled) {
+                    targetBitmap.recycle()
+                }
+                onShowToast(
+                    if (ok) "Foto profil berhasil diperbarui."
+                    else "Gagal menyimpan foto profil."
+                )
+            }
+        }
+    )
 }
 
 @Composable
@@ -842,6 +909,7 @@ private fun SettingsToggleRow(
 @Composable
 private fun PersonalDetailsSheet(
     uiState: VynceUiState,
+    onPickAvatarPhoto: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (String, String, String, String, String) -> Unit
 ) {
@@ -855,17 +923,7 @@ private fun PersonalDetailsSheet(
     }
 
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val avatarBitmap = rememberProfileAvatar()
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                ProfileAvatarStore.saveFromUri(context, uri)
-            }
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -899,11 +957,7 @@ private fun PersonalDetailsSheet(
                     cornerRadius = 18.dp,
                     fontSize = 20.sp,
                     showCameraBadge = true,
-                    onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    }
+                    onClick = onPickAvatarPhoto
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

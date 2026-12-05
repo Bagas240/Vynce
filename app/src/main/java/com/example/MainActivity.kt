@@ -287,7 +287,8 @@ private fun AuthenticatedAppContent(
                         },
                         onSelectPrimaryCurrency = viewModel::setPrimaryCurrency,
                         onToggleFreezeCard = viewModel::toggleFreezeCard,
-                        onReorderCards = viewModel::reorderCards
+                        onReorderCards = viewModel::reorderCards,
+                        onShowToast = viewModel::showToast
                     )
                     PageId.ANALYTICS -> AnalyticsScreen(
                         uiState = uiState,

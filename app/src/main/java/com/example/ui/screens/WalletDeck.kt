@@ -139,6 +139,7 @@ internal fun AppleWalletDeck(
     onOpenCardActivity: (WalletCard) -> Unit,
     onEditCard: (WalletCard) -> Unit,
     onUpdateCardArtwork: (String, String) -> Unit,
+    onShowToast: (String) -> Unit,
     onRequestAddCard: () -> Unit
 ) {
     if (visibleCards.isEmpty()) {
@@ -542,7 +543,8 @@ internal fun AppleWalletDeck(
                                     uiState = uiState,
                                     fgColor = fgColor,
                                     onEditCard = onEditCard,
-                                    onUpdateCardArtwork = onUpdateCardArtwork
+                                    onUpdateCardArtwork = onUpdateCardArtwork,
+                                    onShowToast = onShowToast
                                 )
                             } else {
                                 if (customArtwork != null) {
@@ -716,7 +718,8 @@ private fun WalletCardBackFace(
     uiState: VynceUiState,
     fgColor: Color,
     onEditCard: (WalletCard) -> Unit,
-    onUpdateCardArtwork: (String, String) -> Unit
+    onUpdateCardArtwork: (String, String) -> Unit,
+    onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -731,6 +734,9 @@ private fun WalletCardBackFace(
                 isProcessingPhoto = false
                 if (!savedPath.isNullOrBlank()) {
                     onUpdateCardArtwork(card.id, savedPath)
+                    onShowToast("Foto kartu berhasil diperbarui.")
+                } else {
+                    onShowToast("Foto kartu gagal dimuat. Coba pilih gambar lain.")
                 }
             }
         }

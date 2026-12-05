@@ -3,7 +3,9 @@ package com.example.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,43 +43,8 @@ object CardArtworkStore {
     suspend fun saveFromUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         runCatching {
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOpts)
-            } ?: return@withContext null
-
-            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
-                return@withContext null
-            }
-
-            val sampleSize = computeInSampleSize(
-                boundsOpts.outWidth,
-                boundsOpts.outHeight,
-                MAX_DIMENSION_PX
-            )
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val sampled = appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return@withContext null
-
-            val maxSide = max(sampled.width, sampled.height).coerceAtLeast(1)
-            val scaled = if (maxSide > MAX_DIMENSION_PX) {
-                val ratio = MAX_DIMENSION_PX.toFloat() / maxSide.toFloat()
-                Bitmap.createScaledBitmap(
-                    sampled,
-                    (sampled.width * ratio).roundToInt().coerceAtLeast(1),
-                    (sampled.height * ratio).roundToInt().coerceAtLeast(1),
-                    true
-                )
-            } else {
-                sampled
-            }
-            if (scaled !== sampled) {
-                sampled.recycle()
-            }
+            val scaled = decodeScaledBitmapFromUri(appContext, uri, MAX_DIMENSION_PX)
+                ?: return@runCatching null
 
             val processed = trimAndFitCardBitmap(scaled)
             if (processed !== scaled) {
@@ -99,6 +66,78 @@ object CardArtworkStore {
             path
         }.getOrNull()
     }
+
+    private fun decodeScaledBitmapFromUri(
+        appContext: Context,
+        uri: Uri,
+        maxDimensionPx: Int
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val source = ImageDecoder.createSource(appContext.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val srcW = info.size.width.coerceAtLeast(1)
+                    val srcH = info.size.height.coerceAtLeast(1)
+                    val maxSide = max(srcW, srcH)
+                    if (maxSide > maxDimensionPx) {
+                        val ratio = maxDimensionPx.toFloat() / maxSide.toFloat()
+                        decoder.setTargetSize(
+                            (srcW * ratio).roundToInt().coerceAtLeast(1),
+                            (srcH * ratio).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) {
+                return decoded
+            }
+        }
+
+        return runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val openedBounds = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+                true
+            } ?: false
+            if (!openedBounds || boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+                return@runCatching null
+            }
+
+            val sampleSize = computeInSampleSize(
+                boundsOpts.outWidth,
+                boundsOpts.outHeight,
+                maxDimensionPx
+            )
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val sampled = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@runCatching null
+
+            val maxSide = max(sampled.width, sampled.height).coerceAtLeast(1)
+            if (maxSide > maxDimensionPx) {
+                val ratio = maxDimensionPx.toFloat() / maxSide.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    sampled,
+                    (sampled.width * ratio).roundToInt().coerceAtLeast(1),
+                    (sampled.height * ratio).roundToInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== sampled) {
+                    sampled.recycle()
+                }
+                scaled
+            } else {
+                sampled
+            }
+        }.getOrNull()
+    }
+
+    fun peekCached(path: String): ImageBitmap? =
+        if (path.isBlank()) null else bitmapCache.get(path)
 
     suspend fun loadBitmap(path: String): ImageBitmap? {
         if (path.isBlank()) return null
@@ -133,30 +172,42 @@ object CardArtworkStore {
     }
 
     private fun trimAndFitCardBitmap(source: Bitmap): Bitmap {
-        val w = source.width
-        val h = source.height
-        if (w < 24 || h < 24) return source
+        val softwareSource = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            source.config == Bitmap.Config.HARDWARE
+        ) {
+            runCatching { source.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return source
+        } else {
+            source
+        }
+        val w = softwareSource.width
+        val h = softwareSource.height
+        if (w < 24 || h < 24) return softwareSource
 
-        val pixels = IntArray(w * h)
-        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        return runCatching {
+            val pixels = IntArray(w * h)
+            softwareSource.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val result = computeForegroundBoundsAndMask(pixels, w, h)
-            ?: return source
+            val result = computeForegroundBoundsAndMask(pixels, w, h)
+                ?: return@runCatching softwareSource
 
-        val cropW = (result.right - result.left + 1).coerceAtLeast(1)
-        val cropH = (result.bottom - result.top + 1).coerceAtLeast(1)
+            val cropW = (result.right - result.left + 1).coerceAtLeast(1)
+            val cropH = (result.bottom - result.top + 1).coerceAtLeast(1)
 
-        val mutable = Bitmap.createBitmap(cropW, cropH, Bitmap.Config.ARGB_8888)
-        mutable.setPixels(
-            result.pixels,
-            result.top * w + result.left,
-            w,
-            0,
-            0,
-            cropW,
-            cropH
-        )
-        return mutable
+            val mutable = Bitmap.createBitmap(cropW, cropH, Bitmap.Config.ARGB_8888)
+            mutable.setPixels(
+                result.pixels,
+                result.top * w + result.left,
+                w,
+                0,
+                0,
+                cropW,
+                cropH
+            )
+            if (softwareSource !== source) {
+                softwareSource.recycle()
+            }
+            mutable
+        }.getOrDefault(softwareSource)
     }
 
     internal data class TrimmedPixelsResult(
@@ -320,9 +371,9 @@ object CardArtworkStore {
 @Composable
 fun rememberCardArtwork(path: String): ImageBitmap? {
     val context = LocalContext.current.applicationContext
-    var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(path) { mutableStateOf(CardArtworkStore.peekCached(path)) }
     LaunchedEffect(context, path) {
-        bitmap = CardArtworkStore.loadBitmap(path)
+        bitmap = if (path.isBlank()) null else CardArtworkStore.loadBitmap(path)
     }
     return bitmap
 }

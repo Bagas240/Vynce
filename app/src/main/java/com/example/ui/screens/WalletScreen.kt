@@ -57,7 +57,8 @@ fun WalletScreen(
     onOpenNfcScan: () -> Unit,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
     onToggleFreezeCard: (String) -> Unit,
-    onReorderCards: (List<String>) -> Unit
+    onReorderCards: (List<String>) -> Unit,
+    onShowToast: (String) -> Unit
 ) {
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
     val bottomPad = if (isExpanded) 24.dp else 112.dp
@@ -311,6 +312,7 @@ fun WalletScreen(
                             onOpenCardActivity = { card -> activityCard = card },
                             onEditCard = { card -> editingCard = card },
                             onUpdateCardArtwork = onUpdateCardArtwork,
+                            onShowToast = onShowToast,
                             onRequestAddCard = { addModalOpen = true }
                         )
                     }
@@ -363,6 +365,7 @@ fun WalletScreen(
                     onOpenCardActivity = { card -> activityCard = card },
                     onEditCard = { card -> editingCard = card },
                     onUpdateCardArtwork = onUpdateCardArtwork,
+                    onShowToast = onShowToast,
                     onRequestAddCard = { addModalOpen = true }
                 )
             }
@@ -399,6 +402,7 @@ fun WalletScreen(
         AddWalletCardSheet(
             primaryCurrency = uiState.settings.primaryCurrency,
             onSelectPrimaryCurrency = onSelectPrimaryCurrency,
+            onShowToast = onShowToast,
             onDismiss = { addModalOpen = false },
             onCreate = { type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex ->
                 onAddWalletCard(type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex)
@@ -411,6 +415,7 @@ fun WalletScreen(
         EditWalletCardSheet(
             card = targetCard,
             primaryCurrency = uiState.settings.primaryCurrency,
+            onShowToast = onShowToast,
             onDismiss = { editingCard = null },
             onSave = { type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex ->
                 onUpdateWalletCard(

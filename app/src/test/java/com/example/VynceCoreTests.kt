@@ -233,28 +233,28 @@ class VynceCoreTests {
 
     @Test
     fun githubReleaseCheckerValidatesVersionsAndUrlsStrictly() {
-        assertTrue(GitHubReleaseChecker.isNewerVersion("v1.1.1.3", "1.1.1.2"))
-        assertTrue(GitHubReleaseChecker.isNewerVersion("1.2.0.0", "1.1.1.3"))
-        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.3", "1.1.1.3"))
-        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.2", "1.1.1.3"))
+        assertTrue(GitHubReleaseChecker.isNewerVersion("v1.1.1.4", "1.1.1.3"))
+        assertTrue(GitHubReleaseChecker.isNewerVersion("1.2.0.0", "1.1.1.4"))
+        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.4", "1.1.1.4"))
+        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.3", "1.1.1.4"))
 
         val repo = AppSettings.DEFAULT_GITHUB_REPO
         assertEquals("Bagas240/Vynce", repo)
         assertNotNull(
             GitHubReleaseChecker.sanitizeGitHubReleaseUrl(
-                "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.3",
+                "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.4",
                 repo
             )
         )
         assertNull(
             GitHubReleaseChecker.sanitizeGitHubReleaseUrl(
-                "http://github.com/Bagas240/Vynce/releases/tag/v1.1.1.3",
+                "http://github.com/Bagas240/Vynce/releases/tag/v1.1.1.4",
                 repo
             )
         )
         assertNull(
             GitHubReleaseChecker.sanitizeGitHubReleaseUrl(
-                "https://evil.example.com/Bagas240/Vynce/releases/tag/v1.1.1.3",
+                "https://evil.example.com/Bagas240/Vynce/releases/tag/v1.1.1.4",
                 repo
             )
         )
@@ -271,27 +271,27 @@ class VynceCoreTests {
 
         val releaseJson = """
             {
-              "tag_name": "v1.1.1.3",
-              "name": "Vynce v1.1.1.3",
-              "html_url": "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.3",
+              "tag_name": "v1.1.1.4",
+              "name": "Vynce v1.1.1.4",
+              "html_url": "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.4",
               "published_at": "2026-12-04T00:00:00Z",
               "draft": false,
               "prerelease": false,
               "assets": [
                 {
                   "name": "app-debug.apk",
-                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.3/app-debug.apk",
+                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.4/app-debug.apk",
                   "size": 12000000
                 },
                 {
                   "name": "app-release.apk",
-                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.3/app-release.apk",
+                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.4/app-release.apk",
                   "size": 8500000
                 }
               ]
             }
         """.trimIndent()
-        val checkResult = GitHubReleaseChecker.parseReleaseCheckResponse(releaseJson, repo, "1.1.1.2")
+        val checkResult = GitHubReleaseChecker.parseReleaseCheckResponse(releaseJson, repo, "1.1.1.3")
         assertTrue(checkResult is com.example.data.update.UpdateCheckResult.UpdateAvailable)
         val releaseInfo = (checkResult as com.example.data.update.UpdateCheckResult.UpdateAvailable).release
         assertEquals("app-release.apk", releaseInfo.apkFileName)
@@ -321,11 +321,63 @@ class VynceCoreTests {
         assertEquals(34, trimmed.right)
         assertEquals(23, trimmed.bottom)
 
+        // Portrait screenshot with uniform top/bottom padding frames horizontally to the card
+        val pW = 30
+        val pH = 50
+        val portraitScreenshot = IntArray(pW * pH) { 0xFFF4F6F9.toInt() }
+        for (y in 12..31) {
+            for (x in 3..26) {
+                portraitScreenshot[y * pW + x] = cardBlue
+            }
+        }
+        val trimmedPortrait = com.example.data.CardArtworkStore.computeForegroundBoundsAndMask(portraitScreenshot, pW, pH)
+        assertNotNull(trimmedPortrait)
+        assertEquals(3, trimmedPortrait!!.left)
+        assertEquals(12, trimmedPortrait.top)
+        assertEquals(26, trimmedPortrait.right)
+        assertEquals(31, trimmedPortrait.bottom)
+
         // Full-bleed textured card with non-uniform edges should not be trimmed
         val fullBleed = IntArray(w * h) { idx ->
             if ((idx % 5) == 0) 0xFF1F6ED4.toInt() else 0xFFE63946.toInt()
         }
         assertNull(com.example.data.CardArtworkStore.computeForegroundBoundsAndMask(fullBleed, w, h))
+    }
+
+    @Test
+    fun profileAvatarCropBoundsCentersAndZoomsAccurately() {
+        // Landscape 1600x800 in 400px square viewport at zoom=1 -> centered 800x800 crop (left=400, right=1200)
+        val centered = com.example.data.ProfileAvatarStore.computeCropBounds(
+            imageWidth = 1600,
+            imageHeight = 800,
+            zoom = 1f,
+            panX = 0f,
+            panY = 0f,
+            viewportSizePx = 400
+        )
+        assertEquals(400, centered.left)
+        assertEquals(0, centered.top)
+        assertEquals(1200, centered.right)
+        assertEquals(800, centered.bottom)
+
+        // Zoom 2x with huge positive panX clamps cleanly to left edge (left=0, width=400)
+        val pannedLeftEdge = com.example.data.ProfileAvatarStore.computeCropBounds(
+            imageWidth = 1600,
+            imageHeight = 800,
+            zoom = 2f,
+            panX = 5000f,
+            panY = 5000f,
+            viewportSizePx = 400
+        )
+        assertEquals(0, pannedLeftEdge.left)
+        assertEquals(0, pannedLeftEdge.top)
+        assertEquals(400, pannedLeftEdge.right)
+        assertEquals(400, pannedLeftEdge.bottom)
+
+        // Sample size power-of-two downsampling helper
+        assertEquals(1, com.example.data.ProfileAvatarStore.computeInSampleSize(800, 600, 1080))
+        assertEquals(2, com.example.data.ProfileAvatarStore.computeInSampleSize(2400, 1800, 1080))
+        assertEquals(4, com.example.data.ProfileAvatarStore.computeInSampleSize(4800, 3200, 1080))
     }
 
     @Test

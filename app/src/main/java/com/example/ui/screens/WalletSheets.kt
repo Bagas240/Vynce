@@ -587,6 +587,7 @@ private fun formatEditableAmount(amount: Double, currency: CurrencyCode): String
 internal fun AddWalletCardSheet(
     primaryCurrency: CurrencyCode,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
+    onShowToast: (String) -> Unit,
     onDismiss: () -> Unit,
     onCreate: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
 ) {
@@ -594,6 +595,7 @@ internal fun AddWalletCardSheet(
         initialCard = null,
         primaryCurrency = primaryCurrency,
         onSelectPrimaryCurrency = onSelectPrimaryCurrency,
+        onShowToast = onShowToast,
         onDismiss = onDismiss,
         onSave = onCreate
     )
@@ -603,6 +605,7 @@ internal fun AddWalletCardSheet(
 internal fun EditWalletCardSheet(
     card: WalletCard,
     primaryCurrency: CurrencyCode,
+    onShowToast: (String) -> Unit,
     onDismiss: () -> Unit,
     onSave: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
 ) {
@@ -610,6 +613,7 @@ internal fun EditWalletCardSheet(
         initialCard = card,
         primaryCurrency = primaryCurrency,
         onSelectPrimaryCurrency = null,
+        onShowToast = onShowToast,
         onDismiss = onDismiss,
         onSave = onSave
     )
@@ -621,6 +625,7 @@ private fun WalletCardEditorSheet(
     initialCard: WalletCard?,
     primaryCurrency: CurrencyCode,
     onSelectPrimaryCurrency: ((CurrencyCode) -> Unit)?,
+    onShowToast: (String) -> Unit,
     onDismiss: () -> Unit,
     onSave: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
 ) {
@@ -740,6 +745,8 @@ private fun WalletCardEditorSheet(
                     }
                     customImagePath = savedPath
                     newlySavedTempPaths = newlySavedTempPaths + savedPath
+                } else {
+                    onShowToast("Foto kartu gagal dimuat. Coba pilih gambar lain.")
                 }
             }
         }
