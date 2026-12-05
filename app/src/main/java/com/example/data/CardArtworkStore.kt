@@ -82,7 +82,7 @@ object CardArtworkStore {
     suspend fun decodePreviewFromUri(
         context: Context,
         uri: Uri,
-        autoTrimBorder: Boolean = true
+        autoTrimBorder: Boolean = false
     ): Bitmap? = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val decoded = decodeScaledBitmapFromUri(appContext, uri, MAX_DIMENSION_PX) ?: return@withContext null
@@ -105,37 +105,34 @@ object CardArtworkStore {
     ): String? = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         runCatching {
-            val cropBounds = computeCropBounds(
+            val transform = computeFitCanvasTransform(
                 imageWidth = source.width,
                 imageHeight = source.height,
                 zoom = zoom,
                 panX = panX,
                 panY = panY,
                 viewportWidthPx = viewportWidthPx,
-                viewportHeightPx = viewportHeightPx
+                viewportHeightPx = viewportHeightPx,
+                outputWidthPx = CARD_OUTPUT_WIDTH_PX,
+                outputHeightPx = CARD_OUTPUT_HEIGHT_PX
             )
-            val cropRect = android.graphics.Rect(
-                cropBounds.left,
-                cropBounds.top,
-                cropBounds.right,
-                cropBounds.bottom
-            )
-            val targetConfig = if (source.hasAlpha()) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             val output = Bitmap.createBitmap(
                 CARD_OUTPUT_WIDTH_PX,
                 CARD_OUTPUT_HEIGHT_PX,
-                targetConfig
-            )
+                Bitmap.Config.ARGB_8888
+            ).apply {
+                setHasAlpha(true)
+            }
             val canvas = android.graphics.Canvas(output)
+            val matrix = android.graphics.Matrix().apply {
+                postTranslate(-source.width / 2f, -source.height / 2f)
+                postScale(transform.scaleX, transform.scaleY)
+                postTranslate(transform.translateX, transform.translateY)
+            }
             val paint = android.graphics.Paint(
                 android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG
             )
-            canvas.drawBitmap(
-                source,
-                cropRect,
-                android.graphics.Rect(0, 0, CARD_OUTPUT_WIDTH_PX, CARD_OUTPUT_HEIGHT_PX),
-                paint
-            )
+            canvas.drawBitmap(source, matrix, paint)
             persistCardBitmap(appContext, output)
         }.getOrNull()
     }
@@ -209,6 +206,50 @@ object CardArtworkStore {
         val right = (leftF + cropWF).roundToInt().coerceIn(left + 1, safeW)
         val bottom = (topF + cropHF).roundToInt().coerceIn(top + 1, safeH)
         return CropBounds(left, top, right, bottom)
+    }
+
+    internal data class FitCanvasTransform(
+        val scaleX: Float,
+        val scaleY: Float,
+        val translateX: Float,
+        val translateY: Float
+    )
+
+    internal fun computeFitCanvasTransform(
+        imageWidth: Int,
+        imageHeight: Int,
+        zoom: Float,
+        panX: Float,
+        panY: Float,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int,
+        outputWidthPx: Int = CARD_OUTPUT_WIDTH_PX,
+        outputHeightPx: Int = CARD_OUTPUT_HEIGHT_PX
+    ): FitCanvasTransform {
+        val safeW = imageWidth.coerceAtLeast(1).toFloat()
+        val safeH = imageHeight.coerceAtLeast(1).toFloat()
+        val vw = viewportWidthPx.coerceAtLeast(1).toFloat()
+        val vh = viewportHeightPx.coerceAtLeast(1).toFloat()
+        val outW = outputWidthPx.coerceAtLeast(1).toFloat()
+        val outH = outputHeightPx.coerceAtLeast(1).toFloat()
+
+        val safeZoom = zoom.coerceIn(0.4f, 6f)
+        val baseScale = kotlin.math.min(vw / safeW, vh / safeH)
+        val totalScale = baseScale * safeZoom
+
+        val maxPanX = abs(vw - safeW * totalScale) / 2f
+        val maxPanY = abs(vh - safeH * totalScale) / 2f
+        val clampedPanX = panX.coerceIn(-maxPanX, maxPanX)
+        val clampedPanY = panY.coerceIn(-maxPanY, maxPanY)
+
+        val outRatioX = outW / vw
+        val outRatioY = outH / vh
+        return FitCanvasTransform(
+            scaleX = totalScale * outRatioX,
+            scaleY = totalScale * outRatioY,
+            translateX = outW / 2f + clampedPanX * outRatioX,
+            translateY = outH / 2f + clampedPanY * outRatioY
+        )
     }
 
     private fun decodeScaledBitmapFromUri(
@@ -293,7 +334,7 @@ object CardArtworkStore {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, bounds)
                 val decodeOpts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
                     if (bounds.outWidth > 0 && bounds.outHeight > 0) {
                         inSampleSize = computeInSampleSize(
                             bounds.outWidth,

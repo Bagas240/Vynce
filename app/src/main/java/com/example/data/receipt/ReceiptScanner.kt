@@ -3,6 +3,7 @@ package com.example.data.receipt
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.media.ExifInterface
 import android.net.Uri
@@ -16,6 +17,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -90,15 +92,22 @@ object ReceiptScanner {
     ): ReceiptScanResult {
         val appContext = context.applicationContext
         val decoded = withContext(Dispatchers.IO) {
-            decodeReceiptBitmap(appContext, uri)
+            runCatching { decodeReceiptBitmap(appContext, uri) }.getOrNull()
         } ?: return ReceiptScanResult.Error("Gambar struk tidak dapat dibuka. Coba foto ulang.")
 
         val (bitmap, rotationDegrees) = decoded
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        var recognizer: com.google.mlkit.vision.text.TextRecognizer? = null
         return try {
+            val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer = client
             val inputImage = InputImage.fromBitmap(bitmap, rotationDegrees)
-            val visionText = recognizeTextAwait(recognizer, inputImage)
+            val visionText = recognizeTextAwait(client, inputImage)
             val ocrLines = extractOcrLines(visionText)
+            runCatching { client.close() }
+            recognizer = null
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
             if (ocrLines.isEmpty()) {
                 return ReceiptScanResult.Error(
                     "Teks pada struk tidak terbaca. Pastikan struk terlihat jelas dan terang."
@@ -114,13 +123,12 @@ object ReceiptScanner {
                 )
             }
             ReceiptScanResult.Success(parsed)
-        } catch (_: Exception) {
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
             ReceiptScanResult.Error("Gagal memindai struk. Pastikan teks struk cukup jelas.")
         } finally {
-            runCatching { recognizer.close() }
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
-            }
+            recognizer?.let { client -> runCatching { client.close() } }
         }
     }
 
@@ -137,6 +145,11 @@ object ReceiptScanner {
             .addOnFailureListener { error ->
                 if (cont.isActive) {
                     cont.resumeWithException(error)
+                }
+            }
+            .addOnCanceledListener {
+                if (cont.isActive) {
+                    cont.cancel()
                 }
             }
     }
@@ -164,12 +177,19 @@ object ReceiptScanner {
     }
 
     private fun decodeReceiptBitmap(context: Context, uri: Uri): Pair<Bitmap, Int>? {
+        val localFile = if (uri.scheme == "file") uri.path?.let(::File)?.takeIf { it.exists() } else null
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val decoded = runCatching {
-                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                val source = if (localFile != null) {
+                    ImageDecoder.createSource(localFile)
+                } else {
+                    ImageDecoder.createSource(context.contentResolver, uri)
+                }
                 ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                    // ML Kit requires software bitmaps; avoid HARDWARE allocator.
+                    // ML Kit requires 8-bit sRGB software bitmaps; avoid HARDWARE or RGBA_F16 allocator.
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
                     val srcW = info.size.width.coerceAtLeast(1)
                     val srcH = info.size.height.coerceAtLeast(1)
                     val maxSide = max(srcW, srcH)
@@ -184,17 +204,22 @@ object ReceiptScanner {
             }.getOrNull()
             if (decoded != null) {
                 // ImageDecoder already normalizes EXIF orientation.
-                return Pair(decoded, 0)
+                return Pair(ensureArgb8888(decoded), 0)
             }
         }
 
         return runCatching {
-            val rotationDegrees = readExifRotationDegrees(context, uri)
+            val rotationDegrees = readExifRotationDegrees(context, uri, localFile)
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            val openedBounds = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            val openedBounds = if (localFile != null) {
+                BitmapFactory.decodeFile(localFile.absolutePath, boundsOpts)
                 true
-            } ?: false
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                    true
+                } ?: false
+            }
             if (!openedBounds || boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
                 return@runCatching null
             }
@@ -208,8 +233,12 @@ object ReceiptScanner {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            val sampled = if (localFile != null) {
+                BitmapFactory.decodeFile(localFile.absolutePath, decodeOpts)
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                }
             } ?: return@runCatching null
 
             val maxSide = max(sampled.width, sampled.height).coerceAtLeast(1)
@@ -228,25 +257,42 @@ object ReceiptScanner {
             } else {
                 sampled
             }
-            Pair(finalBitmap, rotationDegrees)
+            Pair(ensureArgb8888(finalBitmap), rotationDegrees)
         }.getOrNull()
     }
 
-    private fun readExifRotationDegrees(context: Context, uri: Uri): Int =
+    private fun ensureArgb8888(bitmap: Bitmap): Bitmap {
+        if (bitmap.config == Bitmap.Config.ARGB_8888) return bitmap
+        val converted = runCatching {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        }.getOrNull() ?: return bitmap
+        if (converted !== bitmap && !bitmap.isRecycled) {
+            bitmap.recycle()
+        }
+        return converted
+    }
+
+    private fun readExifRotationDegrees(context: Context, uri: Uri, localFile: File? = null): Int =
         runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                when (
+            val orientation = if (localFile != null) {
+                ExifInterface(localFile.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
                     ExifInterface(stream).getAttributeInt(
                         ExifInterface.TAG_ORIENTATION,
                         ExifInterface.ORIENTATION_NORMAL
                     )
-                ) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                    else -> 0
-                }
-            } ?: 0
+                } ?: ExifInterface.ORIENTATION_NORMAL
+            }
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
         }.getOrDefault(0)
 
     private fun computeInSampleSize(width: Int, height: Int, maxDim: Int): Int {

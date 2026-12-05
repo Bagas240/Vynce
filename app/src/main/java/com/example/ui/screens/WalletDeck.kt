@@ -52,8 +52,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -560,19 +562,15 @@ internal fun AppleWalletDeck(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    colors = listOf(
-                                                        Color.Black.copy(alpha = 0.56f),
-                                                        Color.Black.copy(alpha = 0.14f),
-                                                        Color.Black.copy(alpha = 0.64f)
-                                                    )
-                                                )
-                                            )
+                                }
+                                val artworkTextShadow = if (customArtwork != null) {
+                                    Shadow(
+                                        color = Color.Black.copy(alpha = 0.62f),
+                                        offset = Offset(0f, 1.5f),
+                                        blurRadius = 6f
                                     )
+                                } else {
+                                    null
                                 }
                                 Column(
                                     modifier = Modifier
@@ -598,7 +596,9 @@ internal fun AppleWalletDeck(
                                             )
                                             Text(
                                                 text = card.title + if (card.frozen) " (Frozen)" else "",
-                                                style = MaterialTheme.typography.titleMedium,
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    shadow = artworkTextShadow
+                                                ),
                                                 color = frontFgColor,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -606,7 +606,10 @@ internal fun AppleWalletDeck(
                                         }
                                         Text(
                                             text = displayBalance,
-                                            style = MonoTextStyle.copy(fontWeight = FontWeight.SemiBold),
+                                            style = MonoTextStyle.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                shadow = artworkTextShadow
+                                            ),
                                             color = frontFgColor,
                                             maxLines = 1
                                         )
@@ -624,7 +627,9 @@ internal fun AppleWalletDeck(
                                             ) {
                                                 Text(
                                                     text = if (card.number.isNotBlank()) "${card.category} · ${card.number}" else card.category,
-                                                    style = MaterialTheme.typography.labelSmall,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        shadow = artworkTextShadow
+                                                    ),
                                                     color = frontFgColor.copy(alpha = 0.90f),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -641,7 +646,8 @@ internal fun AppleWalletDeck(
                                                         Text(
                                                             text = card.change,
                                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontFeatureSettings = "tnum"
+                                                                fontFeatureSettings = "tnum",
+                                                                shadow = artworkTextShadow
                                                             ),
                                                             color = frontFgColor,
                                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -649,7 +655,9 @@ internal fun AppleWalletDeck(
                                                     }
                                                     Text(
                                                         text = "Double-tap to flip",
-                                                        style = MaterialTheme.typography.labelSmall,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            shadow = artworkTextShadow
+                                                        ),
                                                         color = frontFgColor.copy(alpha = 0.80f)
                                                     )
                                                 }

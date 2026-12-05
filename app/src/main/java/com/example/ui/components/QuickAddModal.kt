@@ -67,6 +67,7 @@ import com.example.model.WalletCard
 import com.example.model.parseMoneyInput
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.NumberFormat
@@ -203,6 +204,11 @@ fun QuickAddModal(
                         }
                     }
                 }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Throwable) {
+                scanStatusIsError = true
+                scanStatusMessage = "Gagal memproses foto struk. Coba ulangi atau gunakan Pilih Gambar."
             } finally {
                 tempFile?.let { runCatching { it.delete() } }
                 isScanningReceipt = false
@@ -228,6 +234,10 @@ fun QuickAddModal(
             handleReceiptUri(Uri.fromFile(file), file)
         } else {
             file?.let { runCatching { it.delete() } }
+            if (saved) {
+                scanStatusIsError = true
+                scanStatusMessage = "Foto struk tidak terbaca dari kamera. Coba ulangi atau gunakan Pilih Gambar."
+            }
         }
     }
 
@@ -393,14 +403,15 @@ fun QuickAddModal(
                                 onClick = {
                                     if (!isScanningReceipt) {
                                         runCatching {
-                                            val tempFile = ReceiptScanner.createTempCaptureFile(context)
+                                            val appContext = context.applicationContext
+                                            val tempFile = ReceiptScanner.createTempCaptureFile(appContext)
                                             pendingCameraFilePath?.let { oldPath ->
                                                 runCatching { File(oldPath).delete() }
                                             }
                                             pendingCameraFilePath = tempFile.absolutePath
                                             val captureUri = FileProvider.getUriForFile(
-                                                context,
-                                                "${context.packageName}.fileprovider",
+                                                appContext,
+                                                "${appContext.packageName}.fileprovider",
                                                 tempFile
                                             )
                                             receiptCameraLauncher.launch(captureUri)

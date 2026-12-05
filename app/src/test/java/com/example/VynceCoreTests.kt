@@ -566,6 +566,45 @@ class VynceCoreTests {
     }
 
     @Test
+    fun cardArtworkFitCanvasTransformSupportsZoomOutAndPanClamping() {
+        // 1000x1000 square photo in 480x300 (1.6f) viewport -> fit baseScale = 300/1000 = 0.3f
+        // Output 720x450 -> outRatio = 1.5f -> at zoom=1f, effective scale = 0.45f centered at (360, 225)
+        val fit = com.example.data.CardArtworkStore.computeFitCanvasTransform(
+            imageWidth = 1000,
+            imageHeight = 1000,
+            zoom = 1f,
+            panX = 0f,
+            panY = 0f,
+            viewportWidthPx = 480,
+            viewportHeightPx = 300,
+            outputWidthPx = 720,
+            outputHeightPx = 450
+        )
+        assertEquals(0.45f, fit.scaleX, 0.001f)
+        assertEquals(0.45f, fit.scaleY, 0.001f)
+        assertEquals(360f, fit.translateX, 0.01f)
+        assertEquals(225f, fit.translateY, 0.01f)
+
+        // Zoom out to 0.5x -> effective scale = 0.225f; huge pan clamps within viewport bounds
+        val zoomedOut = com.example.data.CardArtworkStore.computeFitCanvasTransform(
+            imageWidth = 1000,
+            imageHeight = 1000,
+            zoom = 0.5f,
+            panX = 9999f,
+            panY = -9999f,
+            viewportWidthPx = 480,
+            viewportHeightPx = 300,
+            outputWidthPx = 720,
+            outputHeightPx = 450
+        )
+        assertEquals(0.225f, zoomedOut.scaleX, 0.001f)
+        // At 0.5x, scaled image is 150x150 inside 480x300 viewport -> maxPanX=(480-150)/2=165, maxPanY=(300-150)/2=75
+        // Scaled to 720x450: translateX = 360 + 165*1.5 = 607.5, translateY = 225 - 75*1.5 = 112.5
+        assertEquals(607.5f, zoomedOut.translateX, 0.05f)
+        assertEquals(112.5f, zoomedOut.translateY, 0.05f)
+    }
+
+    @Test
     fun transactionEditWindowEnforces24HourExpiry() {
         val createdAt = 1_700_000_000_000L
         val tx = TransactionItem(

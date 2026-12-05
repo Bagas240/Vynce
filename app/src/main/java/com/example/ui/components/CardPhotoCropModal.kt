@@ -47,7 +47,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.VynceTheme
 import java.util.Locale
-import kotlin.math.max
+import kotlin.math.abs
+import kotlin.math.min
 
 @Composable
 internal fun CardPhotoCropModal(
@@ -77,10 +78,10 @@ internal fun CardPhotoCropModal(
         if (vw <= 0f || vh <= 0f) return 0f to 0f
         val srcW = sourceBitmap.width.coerceAtLeast(1).toFloat()
         val srcH = sourceBitmap.height.coerceAtLeast(1).toFloat()
-        val baseScale = max(vw / srcW, vh / srcH)
+        val baseScale = min(vw / srcW, vh / srcH)
         val totalScale = baseScale * activeZoom
-        val maxPanX = ((srcW * totalScale) - vw).coerceAtLeast(0f) / 2f
-        val maxPanY = ((srcH * totalScale) - vh).coerceAtLeast(0f) / 2f
+        val maxPanX = abs(vw - (srcW * totalScale)) / 2f
+        val maxPanY = abs(vh - (srcH * totalScale)) / 2f
         return rawX.coerceIn(-maxPanX, maxPanX) to rawY.coerceIn(-maxPanY, maxPanY)
     }
 
@@ -109,7 +110,7 @@ internal fun CardPhotoCropModal(
                 )
 
                 Text(
-                    text = "Geser atau perbesar gambar agar desain kartu pas dan proporsional dengan rasio kartu wallet.",
+                    text = "Geser, perkecil, atau perbesar gambar agar desain kartu pas dengan rasio kartu wallet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -129,7 +130,7 @@ internal fun CardPhotoCropModal(
                         }
                         .pointerInput(sourceBitmap) {
                             detectTransformGestures { _, pan, gestureZoom, _ ->
-                                val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
+                                val nextZoom = (zoom * gestureZoom).coerceIn(0.4f, 4f)
                                 val scaledPanX = panX * (nextZoom / zoom) + pan.x
                                 val scaledPanY = panY * (nextZoom / zoom) + pan.y
                                 val clamped = clampPan(scaledPanX, scaledPanY, nextZoom)
@@ -148,7 +149,7 @@ internal fun CardPhotoCropModal(
                     Image(
                         bitmap = previewImage,
                         contentDescription = "Preview gambar kartu untuk di-crop",
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -197,7 +198,7 @@ internal fun CardPhotoCropModal(
                                 panX = 0f
                                 panY = 0f
                             },
-                            enabled = !isSaving && (zoom > 1.01f || panX != 0f || panY != 0f),
+                            enabled = !isSaving && (abs(zoom - 1f) > 0.01f || panX != 0f || panY != 0f),
                             modifier = Modifier.testTag("card_crop_reset_button")
                         ) {
                             Text(
@@ -215,7 +216,7 @@ internal fun CardPhotoCropModal(
                             panX = clamped.first
                             panY = clamped.second
                         },
-                        valueRange = 1f..4f,
+                        valueRange = 0.4f..4f,
                         colors = SliderDefaults.colors(
                             thumbColor = VynceTheme.colors.accent,
                             activeTrackColor = VynceTheme.colors.accent
