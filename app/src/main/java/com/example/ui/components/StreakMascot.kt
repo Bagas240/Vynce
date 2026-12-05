@@ -341,22 +341,26 @@ fun StreakFlameCharacter(
     silhouette: Boolean = false
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val motionEnabled = rememberMotionAnimationsEnabled()
+    val effectiveAnimate = animate && motionEnabled
     val bobPhase = remember { Animatable(0f) }
     val blink = remember { Animatable(1f) }
-    val bouncePop = remember(days) { Animatable(if (days > 0 && animate) 0.86f else 1f) }
+    val bouncePop = remember(days) { Animatable(if (days > 0 && effectiveAnimate) 0.86f else 1f) }
 
-    LaunchedEffect(days, animate) {
-        if (days > 0 && animate) {
+    LaunchedEffect(days, effectiveAnimate) {
+        if (days > 0 && effectiveAnimate) {
             bouncePop.snapTo(0.86f)
             bouncePop.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMediumLow)
             )
+        } else {
+            bouncePop.snapTo(1f)
         }
     }
 
-    LaunchedEffect(lifecycleOwner, animate, silhouette) {
-        if (!animate || silhouette) return@LaunchedEffect
+    LaunchedEffect(lifecycleOwner, effectiveAnimate, silhouette) {
+        if (!effectiveAnimate || silhouette) return@LaunchedEffect
         val twoPi = (2.0 * PI).toFloat()
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             launch {

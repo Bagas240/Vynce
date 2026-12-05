@@ -13,6 +13,7 @@ import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 data class GitHubReleaseInfo(
@@ -72,6 +73,14 @@ object GitHubReleaseChecker {
     private const val MAX_RESPONSE_CHARS = 1_048_576
     private const val MAX_APK_BYTES = 120L * 1024L * 1024L // 120 MB safety ceiling
     private const val MAX_REDIRECTS = 5
+    private const val MAX_ETAG_CACHE_ENTRIES = 12
+
+    private data class CachedHttpEntry(
+        val etag: String,
+        val body: String
+    )
+
+    private val etagResponseCache = ConcurrentHashMap<String, CachedHttpEntry>()
 
     const val CHECK_INTERVAL_MS: Long = 5L * 60L * 1000L // 5 minutes between background foreground checks
 
@@ -124,7 +133,7 @@ object GitHubReleaseChecker {
             is HttpTextResponse.HttpError -> {
                 if (latestResponse.code == HttpURLConnection.HTTP_NOT_FOUND) {
                     // /releases/latest returns 404 both when repo has only prereleases AND when no releases exist.
-                    val listApiUrl = "https://api.github.com/repos/$cleanRepo/releases?per_page=10"
+                    val listApiUrl = "https://api.github.com/repos/$cleanRepo/releases?per_page=3"
                     when (val listResponse = executeGetText(listApiUrl, currentVersion)) {
                         is HttpTextResponse.Success -> {
                             return@withContext runCatching {
@@ -183,18 +192,24 @@ object GitHubReleaseChecker {
         acceptHeader: String = "application/vnd.github+json"
     ): HttpTextResponse {
         var connection: HttpURLConnection? = null
+        val cached = etagResponseCache[urlString]
         return try {
             connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 useCaches = false
-                setRequestProperty("Cache-Control", "no-cache")
                 setRequestProperty("Accept", acceptHeader)
                 setRequestProperty("User-Agent", "Vynce-Android/$currentVersion")
+                if (cached != null) {
+                    setRequestProperty("If-None-Match", cached.etag)
+                }
             }
 
             val code = connection.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED && cached != null) {
+                return HttpTextResponse.Success(cached.body)
+            }
             if (code !in 200..299) {
                 return HttpTextResponse.HttpError(code)
             }
@@ -210,7 +225,18 @@ object GitHubReleaseChecker {
                 }
                 out.toString()
             }
-            if (body.isBlank()) HttpTextResponse.NetworkFailure else HttpTextResponse.Success(body)
+            if (body.isBlank()) {
+                HttpTextResponse.NetworkFailure
+            } else {
+                val responseEtag = connection.getHeaderField("ETag")?.trim()
+                if (!responseEtag.isNullOrBlank()) {
+                    if (etagResponseCache.size >= MAX_ETAG_CACHE_ENTRIES && !etagResponseCache.containsKey(urlString)) {
+                        etagResponseCache.keys.firstOrNull()?.let { etagResponseCache.remove(it) }
+                    }
+                    etagResponseCache[urlString] = CachedHttpEntry(responseEtag, body)
+                }
+                HttpTextResponse.Success(body)
+            }
         } catch (_: Exception) {
             HttpTextResponse.NetworkFailure
         } finally {
@@ -407,17 +433,28 @@ object GitHubReleaseChecker {
             return@withContext ApkDownloadResult.Failure("Gagal menyiapkan folder cache update.")
         }
 
-        // Remove stale APK files so cache stays lightweight
-        targetDir.listFiles()?.forEach { old ->
-            if (old.isFile && (old.name.endsWith(".apk") || old.name.endsWith(".part"))) {
-                old.delete()
-            }
-        }
-
         val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
             .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
         val tempFile = File(targetDir, "$safeName.part")
         val finalFile = File(targetDir, safeName)
+
+        val reuseCachedApk = finalFile.isFile &&
+            expectedSizeBytes > 0L &&
+            finalFile.length() == expectedSizeBytes
+
+        // Remove stale APK/part files while preserving a verified cached match for this release
+        targetDir.listFiles()?.forEach { old ->
+            if (old.isFile && (old.name.endsWith(".apk") || old.name.endsWith(".part"))) {
+                if (!reuseCachedApk || old.absolutePath != finalFile.absolutePath) {
+                    old.delete()
+                }
+            }
+        }
+
+        if (reuseCachedApk) {
+            onProgress(expectedSizeBytes, expectedSizeBytes)
+            return@withContext ApkDownloadResult.Success(finalFile)
+        }
 
         var currentUrl = verifiedInitialUrl
         var connection: HttpURLConnection? = null

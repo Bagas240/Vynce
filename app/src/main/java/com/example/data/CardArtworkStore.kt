@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -22,20 +23,23 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Downsamples user-picked bank / e-wallet card artwork, automatically trims solid
  * Pinterest/Google padding backgrounds to tightly frame the card, and caches
- * decoded bitmaps in a bounded LRU cache so memory stays controlled.
+ * decoded bitmaps in a KB-budgeted LRU cache with OS trim-memory responsiveness.
  */
 object CardArtworkStore {
     private const val DIR_NAME = "card_artwork"
-    private const val MAX_DIMENSION_PX = 1280
-    private const val CARD_OUTPUT_WIDTH_PX = 960
-    private const val CARD_OUTPUT_HEIGHT_PX = 600
-    private const val MAX_CACHED_BITMAPS = 14
+    private const val MAX_DIMENSION_PX = 960
+    private const val ANALYSIS_PROXY_MAX_PX = 420
+    private const val CARD_OUTPUT_WIDTH_PX = 720
+    private const val CARD_OUTPUT_HEIGHT_PX = 450
+    private const val MAX_CACHE_KB = 6 * 1024 // 6 MB decoded artwork budget
 
     internal data class CropBounds(
         val left: Int,
@@ -44,10 +48,36 @@ object CardArtworkStore {
         val bottom: Int
     )
 
-    private val bitmapCache = object : LruCache<String, ImageBitmap>(MAX_CACHED_BITMAPS) {}
+    private data class CachedArtwork(
+        val image: ImageBitmap,
+        val sizeKb: Int
+    )
+
+    private val bitmapCache = object : LruCache<String, CachedArtwork>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: CachedArtwork): Int =
+            value.sizeKb.coerceAtLeast(1)
+    }
 
     private fun artworkDir(context: Context): File =
         File(context.applicationContext.filesDir, DIR_NAME)
+
+    fun trimMemory(level: Int) {
+        @Suppress("DEPRECATION")
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                bitmapCache.evictAll()
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                bitmapCache.trimToSize(MAX_CACHE_KB / 2)
+            }
+        }
+    }
+
+    fun evictMemoryCache() {
+        bitmapCache.evictAll()
+    }
 
     suspend fun decodePreviewFromUri(
         context: Context,
@@ -90,10 +120,11 @@ object CardArtworkStore {
                 cropBounds.right,
                 cropBounds.bottom
             )
+            val targetConfig = if (source.hasAlpha()) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             val output = Bitmap.createBitmap(
                 CARD_OUTPUT_WIDTH_PX,
                 CARD_OUTPUT_HEIGHT_PX,
-                Bitmap.Config.ARGB_8888
+                targetConfig
             )
             val canvas = android.graphics.Canvas(output)
             val paint = android.graphics.Paint(
@@ -128,13 +159,19 @@ object CardArtworkStore {
         if (!dir.exists()) {
             dir.mkdirs()
         }
-        val fileName = "card_${UUID.randomUUID().toString().take(12)}.png"
+        val (ext, format, quality) = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Triple("webp", Bitmap.CompressFormat.WEBP_LOSSY, 88)
+            bitmap.hasAlpha() -> Triple("png", Bitmap.CompressFormat.PNG, 100)
+            else -> Triple("jpg", Bitmap.CompressFormat.JPEG, 88)
+        }
+        val fileName = "card_${UUID.randomUUID().toString().take(12)}.$ext"
         val targetFile = File(dir, fileName)
         FileOutputStream(targetFile).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            bitmap.compress(format, quality, out)
         }
         val path = targetFile.absolutePath
-        bitmapCache.put(path, bitmap.asImageBitmap())
+        val sizeKb = (bitmap.allocationByteCount / 1024).coerceAtLeast(1)
+        bitmapCache.put(path, CachedArtwork(bitmap.asImageBitmap(), sizeKb))
         return path
     }
 
@@ -218,7 +255,7 @@ object CardArtworkStore {
             )
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredConfig = Bitmap.Config.RGB_565
             }
             val sampled = appContext.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
@@ -244,17 +281,32 @@ object CardArtworkStore {
     }
 
     fun peekCached(path: String): ImageBitmap? =
-        if (path.isBlank()) null else bitmapCache.get(path)
+        if (path.isBlank()) null else bitmapCache.get(path)?.image
 
     suspend fun loadBitmap(path: String): ImageBitmap? {
         if (path.isBlank()) return null
-        bitmapCache.get(path)?.let { return it }
+        bitmapCache.get(path)?.let { return it.image }
         return withContext(Dispatchers.IO) {
             runCatching {
                 val file = File(path)
                 if (!file.exists()) return@runCatching null
-                BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()?.also { bmp ->
-                    bitmapCache.put(path, bmp)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                        inSampleSize = computeInSampleSize(
+                            bounds.outWidth,
+                            bounds.outHeight,
+                            CARD_OUTPUT_WIDTH_PX
+                        )
+                    }
+                }
+                BitmapFactory.decodeFile(file.absolutePath, decodeOpts)?.let { decoded ->
+                    val img = decoded.asImageBitmap()
+                    val sizeKb = (decoded.allocationByteCount / 1024).coerceAtLeast(1)
+                    bitmapCache.put(path, CachedArtwork(img, sizeKb))
+                    img
                 }
             }.getOrNull()
         }
@@ -278,6 +330,29 @@ object CardArtworkStore {
         }
     }
 
+    internal fun scaleTrimmedBounds(
+        trimmedLeft: Int,
+        trimmedTop: Int,
+        trimmedRight: Int,
+        trimmedBottom: Int,
+        proxyWidth: Int,
+        proxyHeight: Int,
+        targetWidth: Int,
+        targetHeight: Int
+    ): CropBounds {
+        val pw = proxyWidth.coerceAtLeast(1).toFloat()
+        val ph = proxyHeight.coerceAtLeast(1).toFloat()
+        val tw = targetWidth.coerceAtLeast(1)
+        val th = targetHeight.coerceAtLeast(1)
+        val scaleX = tw.toFloat() / pw
+        val scaleY = th.toFloat() / ph
+        val left = floor(trimmedLeft * scaleX).toInt().coerceIn(0, tw - 1)
+        val top = floor(trimmedTop * scaleY).toInt().coerceIn(0, th - 1)
+        val right = ceil((trimmedRight + 1) * scaleX).toInt().coerceIn(left + 1, tw)
+        val bottom = ceil((trimmedBottom + 1) * scaleY).toInt().coerceIn(top + 1, th)
+        return CropBounds(left, top, right, bottom)
+    }
+
     private fun trimAndFitCardBitmap(source: Bitmap): Bitmap {
         val softwareSource = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             source.config == Bitmap.Config.HARDWARE
@@ -291,29 +366,59 @@ object CardArtworkStore {
         if (w < 24 || h < 24) return softwareSource
 
         return runCatching {
-            val pixels = IntArray(w * h)
-            softwareSource.getPixels(pixels, 0, w, 0, 0, w, h)
+            val maxSide = max(w, h)
+            val proxy = if (maxSide > ANALYSIS_PROXY_MAX_PX) {
+                val ratio = ANALYSIS_PROXY_MAX_PX.toFloat() / maxSide.toFloat()
+                val pw = (w * ratio).roundToInt().coerceAtLeast(12)
+                val ph = (h * ratio).roundToInt().coerceAtLeast(12)
+                val argbProxySource = if (softwareSource.config != Bitmap.Config.ARGB_8888) {
+                    softwareSource.copy(Bitmap.Config.ARGB_8888, false)
+                } else {
+                    softwareSource
+                }
+                val scaledProxy = Bitmap.createScaledBitmap(argbProxySource, pw, ph, false)
+                if (argbProxySource !== softwareSource && argbProxySource !== scaledProxy) {
+                    argbProxySource.recycle()
+                }
+                scaledProxy
+            } else if (softwareSource.config != Bitmap.Config.ARGB_8888) {
+                softwareSource.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                softwareSource
+            }
 
-            val result = computeForegroundBoundsAndMask(pixels, w, h)
+            val pw = proxy.width
+            val ph = proxy.height
+            val pixels = IntArray(pw * ph)
+            proxy.getPixels(pixels, 0, pw, 0, 0, pw, ph)
+            if (proxy !== softwareSource) {
+                proxy.recycle()
+            }
+
+            val result = computeForegroundBoundsAndMask(pixels, pw, ph)
                 ?: return@runCatching softwareSource
 
-            val cropW = (result.right - result.left + 1).coerceAtLeast(1)
-            val cropH = (result.bottom - result.top + 1).coerceAtLeast(1)
-
-            val mutable = Bitmap.createBitmap(cropW, cropH, Bitmap.Config.ARGB_8888)
-            mutable.setPixels(
-                result.pixels,
-                result.top * w + result.left,
-                w,
-                0,
-                0,
-                cropW,
-                cropH
+            val mapped = scaleTrimmedBounds(
+                trimmedLeft = result.left,
+                trimmedTop = result.top,
+                trimmedRight = result.right,
+                trimmedBottom = result.bottom,
+                proxyWidth = pw,
+                proxyHeight = ph,
+                targetWidth = w,
+                targetHeight = h
             )
-            if (softwareSource !== source) {
+            val cropW = (mapped.right - mapped.left).coerceAtLeast(1)
+            val cropH = (mapped.bottom - mapped.top).coerceAtLeast(1)
+            if (cropW >= w - 2 && cropH >= h - 2) {
+                return@runCatching softwareSource
+            }
+
+            val cropped = Bitmap.createBitmap(softwareSource, mapped.left, mapped.top, cropW, cropH)
+            if (softwareSource !== source && cropped !== softwareSource) {
                 softwareSource.recycle()
             }
-            mutable
+            cropped
         }.getOrDefault(softwareSource)
     }
 

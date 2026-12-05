@@ -19,7 +19,7 @@ import com.example.model.AppSettings
         UserProfileEntity::class,
         AppSettingsEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class VynceDatabase : RoomDatabase() {
@@ -28,6 +28,18 @@ abstract class VynceDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var instance: VynceDatabase? = null
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_wallet_cards_sortOrder ON wallet_cards(sortOrder)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_transactions_createdAt ON transactions(createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_transactions_cardId_createdAt ON transactions(cardId, createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_transactions_toCardId ON transactions(toCardId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_saving_pots_createdAt ON saving_pots(createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_debt_records_createdAt ON debt_records(createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notifications_createdAt ON notifications(createdAt)")
+            }
+        }
 
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -111,7 +123,13 @@ abstract class VynceDatabase : RoomDatabase() {
                     VynceDatabase::class.java,
                     "vynce.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
+                    )
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { instance = it }

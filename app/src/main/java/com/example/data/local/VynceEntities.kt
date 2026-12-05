@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.data.security.VaultCrypto
 import com.example.model.AllocationGroup
@@ -23,7 +24,10 @@ import com.example.model.UserProfile
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
 
-@Entity(tableName = "wallet_cards")
+@Entity(
+    tableName = "wallet_cards",
+    indices = [Index(value = ["sortOrder"], name = "index_wallet_cards_sortOrder")]
+)
 data class WalletCardEntity(
     @PrimaryKey val id: String,
     val sortOrder: Int,
@@ -52,7 +56,14 @@ data class CustomCategoryEntity(
     val createdAt: Long
 )
 
-@Entity(tableName = "transactions")
+@Entity(
+    tableName = "transactions",
+    indices = [
+        Index(value = ["createdAt"], name = "index_transactions_createdAt"),
+        Index(value = ["cardId", "createdAt"], name = "index_transactions_cardId_createdAt"),
+        Index(value = ["toCardId"], name = "index_transactions_toCardId")
+    ]
+)
 data class TransactionEntity(
     @PrimaryKey val id: String,
     val createdAt: Long,
@@ -67,7 +78,10 @@ data class TransactionEntity(
     val timestamp: String
 )
 
-@Entity(tableName = "saving_pots")
+@Entity(
+    tableName = "saving_pots",
+    indices = [Index(value = ["createdAt"], name = "index_saving_pots_createdAt")]
+)
 data class SavingPotEntity(
     @PrimaryKey val id: String,
     val createdAt: Long,
@@ -82,7 +96,10 @@ data class SavingPotEntity(
     val autoSaveMonthly: Double
 )
 
-@Entity(tableName = "debt_records")
+@Entity(
+    tableName = "debt_records",
+    indices = [Index(value = ["createdAt"], name = "index_debt_records_createdAt")]
+)
 data class DebtRecordEntity(
     @PrimaryKey val id: String,
     val createdAt: Long,
@@ -96,7 +113,10 @@ data class DebtRecordEntity(
     val status: String
 )
 
-@Entity(tableName = "notifications")
+@Entity(
+    tableName = "notifications",
+    indices = [Index(value = ["createdAt"], name = "index_notifications_createdAt")]
+)
 data class NotificationEntity(
     @PrimaryKey val id: String,
     val createdAt: Long,

@@ -1,5 +1,12 @@
 package com.example.ui.components
 
+import android.animation.ValueAnimator
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.PowerManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -23,8 +30,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,12 +50,14 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.VynceTheme
@@ -58,7 +71,49 @@ import kotlin.math.sin
 val VynceMint = Color(0xFF2FE8B8)
 val VynceSky = Color(0xFF5EB4FF)
 
-// Ambient duotone backdrop; animation pauses outside RESUMED lifecycle state.
+@Composable
+fun rememberMotionAnimationsEnabled(): Boolean {
+    val context = LocalContext.current.applicationContext
+    val lifecycleOwner = LocalLifecycleOwner.current
+    fun computeEnabled(): Boolean {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isPowerSave = powerManager?.isPowerSaveMode == true
+        val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+        return !isPowerSave && animatorsEnabled
+    }
+
+    var enabled by remember { mutableStateOf(computeEnabled()) }
+
+    DisposableEffect(context, lifecycleOwner) {
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                enabled = computeEnabled()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                enabled = computeEnabled()
+            }
+        }
+        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter)
+        }
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+    return enabled
+}
+
+// Ambient duotone backdrop; animation pauses outside RESUMED lifecycle state or Power Save / Reduced Motion.
 @Composable
 fun MotionGraphicBackdrop(
     modifier: Modifier = Modifier,
@@ -66,9 +121,11 @@ fun MotionGraphicBackdrop(
     intense: Boolean = false
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val motionEnabled = rememberMotionAnimationsEnabled()
     val drift = remember { Animatable(0f) }
 
-    LaunchedEffect(lifecycleOwner) {
+    LaunchedEffect(lifecycleOwner, motionEnabled) {
+        if (!motionEnabled) return@LaunchedEffect
         val twoPi = (2.0 * PI).toFloat()
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {

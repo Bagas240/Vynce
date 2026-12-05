@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -253,10 +254,13 @@ internal fun AppleWalletDeck(
                 }
         ) {
             visibleCards.forEachIndexed { idx, card ->
+                val isFront = idx == 0
+                val isDraggingThis = draggingCardId == card.id
+                val isExitingBehind = exitingCardId == card.id
+                if (!isFanned && idx > maxPeekDepth && !isExitingBehind && !isDraggingThis) {
+                    return@forEachIndexed
+                }
                 key(card.id) {
-                    val isFront = idx == 0
-                    val isDraggingThis = draggingCardId == card.id
-                    val isExitingBehind = exitingCardId == card.id
                     val (bgColor, fgColor) = card.resolveContainerAndContentColors()
                     val displayBalance = if (card.currency == "EUR") {
                         uiState.formatMoney(card.balance, currencyOverride = "EUR")
@@ -727,6 +731,15 @@ private fun WalletCardBackFace(
     val scope = rememberCoroutineScope()
     var isProcessingPhoto by remember(card.id) { mutableStateOf(false) }
     var pendingCropBitmap by remember(card.id) { mutableStateOf<Bitmap?>(null) }
+    DisposableEffect(card.id) {
+        onDispose {
+            val leftover = pendingCropBitmap
+            pendingCropBitmap = null
+            if (leftover != null && !leftover.isRecycled) {
+                leftover.recycle()
+            }
+        }
+    }
     val cardPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->

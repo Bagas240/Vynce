@@ -1,5 +1,8 @@
 package com.example.data
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.room.withTransaction
 import com.example.data.export.ExcelWorkbookExporter
 import com.example.data.local.AppSettingsEntity
@@ -69,7 +72,10 @@ data class EmoneySyncOutcome(
     val scanResult: EmoneyScanResult
 )
 
-class VynceRepository(private val database: VynceDatabase) {
+class VynceRepository(
+    private val database: VynceDatabase,
+    private val appContext: Context? = null
+) {
     private val dao = database.vynceDao()
     private val json = Json {
         prettyPrint = true
@@ -963,6 +969,23 @@ class VynceRepository(private val database: VynceDatabase) {
             now - settings.lastUpdateCheckMs < GitHubReleaseChecker.CHECK_INTERVAL_MS
         ) {
             return UpdateCheckResult.UpToDate(currentVersion)
+        }
+
+        if (appContext != null) {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                val activeNetwork = cm.activeNetwork
+                val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    return UpdateCheckResult.Unavailable("Offline — tidak ada koneksi internet.")
+                }
+                if (!manual &&
+                    cm.isActiveNetworkMetered &&
+                    cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+                ) {
+                    return UpdateCheckResult.UpToDate(currentVersion)
+                }
+            }
         }
 
         val targetRepo = GitHubReleaseChecker.cleanRepoSlug(settings.githubRepo)

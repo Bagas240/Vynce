@@ -5,6 +5,7 @@ import com.example.data.VynceRepository
 import com.example.data.export.ExcelWorkbookExporter
 import com.example.data.security.AppIntegrityGuard
 import com.example.data.security.VaultCrypto
+import com.example.data.update.ApkDownloadResult
 import com.example.data.update.GitHubReleaseChecker
 import com.example.model.AllocationGroup
 import com.example.model.AppSettings
@@ -39,7 +40,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.file.Files
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.runBlocking
 
 class VynceCoreTests {
 
@@ -825,5 +829,119 @@ class VynceCoreTests {
             webApk!!.first
         )
         assertEquals("Vynce-v1.1.1.6-release.apk", webApk.second)
+    }
+
+    @Test
+    fun cardArtworkProxyBoundsScaleAccuratelyToSourceDimensions() {
+        val mapped = com.example.data.CardArtworkStore.scaleTrimmedBounds(
+            trimmedLeft = 21,
+            trimmedTop = 42,
+            trimmedRight = 398,
+            trimmedBottom = 277,
+            proxyWidth = 420,
+            proxyHeight = 315,
+            targetWidth = 1260,
+            targetHeight = 945
+        )
+        assertEquals(63, mapped.left)
+        assertEquals(126, mapped.top)
+        assertEquals(1197, mapped.right)
+        assertEquals(834, mapped.bottom)
+    }
+
+    @Test
+    fun cachedMatchingApkIsReusedWithoutNetworkDownloadWhileStaleFilesArePruned() = runBlocking {
+        val tempDir = Files.createTempDirectory("vynce_apk_cache_test").toFile()
+        try {
+            val cachedApk = File(tempDir, "app-release.apk").apply {
+                writeBytes(ByteArray(128) { 0x42 })
+            }
+            val staleApk = File(tempDir, "old-release.apk").apply {
+                writeBytes(ByteArray(32) { 0x11 })
+            }
+            val stalePart = File(tempDir, "broken.apk.part").apply {
+                writeBytes(ByteArray(16) { 0x22 })
+            }
+
+            var progressCallbackHit = false
+            val result = GitHubReleaseChecker.downloadApkWithProgress(
+                downloadUrl = "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.6/app-release.apk",
+                targetDir = tempDir,
+                fileName = "app-release.apk",
+                expectedSizeBytes = 128L,
+                onProgress = { downloaded, total ->
+                    if (downloaded == 128L && total == 128L) progressCallbackHit = true
+                }
+            )
+
+            assertTrue(result is ApkDownloadResult.Success)
+            assertEquals(cachedApk.absolutePath, (result as ApkDownloadResult.Success).apkFile.absolutePath)
+            assertTrue(cachedApk.exists())
+            assertFalse(staleApk.exists())
+            assertFalse(stalePart.exists())
+            assertTrue(progressCallbackHit)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun uiStatePrecomputedAggregatesMatchCollectionTotals() {
+        val cards = listOf(
+            WalletCard(
+                id = "c1",
+                type = WalletItemType.CARD,
+                category = "Bank",
+                title = "BCA",
+                currency = "USD",
+                balance = 120.5,
+                number = "1111",
+                change = "",
+                color = CardColorKey.CARD_MINT,
+                icon = "credit_card",
+                frozen = false,
+                allocationGroup = AllocationGroup.CASH
+            ),
+            WalletCard(
+                id = "c2",
+                type = WalletItemType.ASSET,
+                category = "Cash",
+                title = "Tunai",
+                currency = "USD",
+                balance = 29.5,
+                number = "",
+                change = "",
+                color = CardColorKey.CARD_FOREST,
+                icon = "payments",
+                frozen = false,
+                allocationGroup = AllocationGroup.CASH
+            )
+        )
+        val notifications = listOf(
+            com.example.model.NotificationItem(
+                id = "n1",
+                title = "A",
+                detail = "B",
+                time = "now",
+                read = false,
+                icon = "bell",
+                targetPage = com.example.model.PageId.DASHBOARD
+            ),
+            com.example.model.NotificationItem(
+                id = "n2",
+                title = "C",
+                detail = "D",
+                time = "now",
+                read = true,
+                icon = "bell",
+                targetPage = com.example.model.PageId.DASHBOARD
+            )
+        )
+        val state = com.example.ui.VynceUiState(
+            cards = cards,
+            notifications = notifications
+        )
+        assertEquals(150.0, state.netWorthUSD, 0.0001)
+        assertEquals(1, state.unreadCount)
     }
 }

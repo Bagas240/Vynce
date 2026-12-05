@@ -227,7 +227,9 @@ private fun AuthenticatedAppContent(
             !uiState.streakOpen &&
             inspectedTransaction == null &&
             (uiState.nfcScannerOpen ||
-                (uiState.lastSyncedEmoneyOutcome == null && uiState.nfcScanErrorResult == null)),
+                (uiState.activePage == PageId.WALLET &&
+                    uiState.lastSyncedEmoneyOutcome == null &&
+                    uiState.nfcScanErrorResult == null)),
         onCardDetected = { result ->
             if (uiState.settings.hapticFeedback) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)

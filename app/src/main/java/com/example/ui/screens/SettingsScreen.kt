@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,6 +128,16 @@ fun SettingsScreen(
     var activeModal by remember { mutableStateOf<SettingsModalKind?>(null) }
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isSavingAvatar by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val leftover = pendingCropBitmap
+            pendingCropBitmap = null
+            if (leftover != null && !leftover.isRecycled) {
+                leftover.recycle()
+            }
+        }
+    }
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()

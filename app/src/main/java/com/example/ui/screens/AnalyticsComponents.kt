@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -728,8 +729,9 @@ fun InteractiveCadenceCard(
                     verticalAlignment = Alignment.Bottom
                 ) {
                     bars.forEachIndexed { idx, bar ->
-                        val isActive = idx == activeBarIndex
-                        val barInteraction = remember { MutableInteractionSource() }
+                        key(chartMode, idx, bar.label) {
+                            val isActive = idx == activeBarIndex
+                            val barInteraction = remember { MutableInteractionSource() }
                         val primaryFraction = animateFloatAsState(
                             targetValue = (bar.pct / 100f).coerceIn(0f, 1f),
                             animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
@@ -815,6 +817,7 @@ fun InteractiveCadenceCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 8.dp)
                             )
+                        }
                         }
                     }
                 }
@@ -1015,12 +1018,13 @@ fun CategoryDonutAndListCard(
 
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     rows.forEachIndexed { idx, row ->
-                        val color = sliceColors[idx]
-                        val animatedCatPctState = animateFloatAsState(
-                            targetValue = (row.pct / 100f).coerceIn(0.04f, 1f),
-                            animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
-                            label = "catPct_${row.key}"
-                        )
+                        key(row.key) {
+                            val color = sliceColors[idx]
+                            val animatedCatPctState = animateFloatAsState(
+                                targetValue = (row.pct / 100f).coerceIn(0.04f, 1f),
+                                animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
+                                label = "catPct_${row.key}"
+                            )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1078,6 +1082,7 @@ fun CategoryDonutAndListCard(
                                 )
                             }
                         }
+                        }
                     }
                 }
             }
@@ -1123,7 +1128,8 @@ fun WalletFlowBreakdownCard(
                 )
             } else {
                 walletFlows.forEachIndexed { idx, flow ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    key(flow.cardId) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1194,6 +1200,7 @@ fun WalletFlowBreakdownCard(
 
                     if (idx < walletFlows.lastIndex) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                     }
                 }
             }

@@ -149,9 +149,15 @@ private fun DashboardHeroCard(
     modifier: Modifier = Modifier
 ) {
     val netFlow = remember(uiState.transactions) {
-        val income = uiState.transactions.filter { it.kind == TransactionKind.INCOME }.sumOf { it.amount }
-        val expense = uiState.transactions.filter { it.kind == TransactionKind.EXPENSE }.sumOf { it.amount }
-        income - expense
+        var total = 0.0
+        for (tx in uiState.transactions) {
+            when (tx.kind) {
+                TransactionKind.INCOME -> total += tx.amount
+                TransactionKind.EXPENSE -> total -= tx.amount
+                TransactionKind.TRANSFER -> Unit
+            }
+        }
+        total
     }
     val hasActivity = uiState.cards.isNotEmpty() || uiState.transactions.isNotEmpty()
     val accountsLabel = if (uiState.cards.size == 1) "1 account" else "${uiState.cards.size} accounts"

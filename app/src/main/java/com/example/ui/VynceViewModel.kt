@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -76,11 +77,10 @@ data class VynceUiState(
     val activeUpdateRelease: GitHubReleaseInfo? = null,
     val latestAvailableRelease: GitHubReleaseInfo? = null,
     val lastUpdateCheckStatus: String? = null,
-    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle
-) {
-    val unreadCount: Int = notifications.count { !it.read }
-
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val unreadCount: Int = notifications.count { !it.read },
     val netWorthUSD: Double = cards.sumOf { it.balance }
+) {
 
     fun formatMoney(
         amountUSD: Double,
@@ -166,10 +166,31 @@ class VynceViewModel(
     private var hasCheckedUpdatesThisSession: Boolean = false
     private var dismissedUpdateTag: String? = null
 
+    private data class PersistedWithAggregates(
+        val persisted: com.example.model.VyncePersistedState,
+        val unreadCount: Int,
+        val netWorthUSD: Double
+    )
+
     val uiState: StateFlow<VynceUiState> = combine(
-        repository.stateFlow,
+        repository.stateFlow.map { persisted ->
+            var unread = 0
+            for (n in persisted.notifications) {
+                if (!n.read) unread++
+            }
+            var netWorth = 0.0
+            for (c in persisted.cards) {
+                netWorth += c.balance
+            }
+            PersistedWithAggregates(
+                persisted = persisted,
+                unreadCount = unread,
+                netWorthUSD = netWorth
+            )
+        },
         navModalState
-    ) { persisted, nav ->
+    ) { agg, nav ->
+        val persisted = agg.persisted
         VynceUiState(
             authStage = nav.authStage,
             cards = persisted.cards,
@@ -196,7 +217,9 @@ class VynceViewModel(
             activeUpdateRelease = nav.activeUpdateRelease,
             latestAvailableRelease = nav.latestAvailableRelease,
             lastUpdateCheckStatus = nav.lastUpdateCheckStatus,
-            updateDownloadState = nav.updateDownloadState
+            updateDownloadState = nav.updateDownloadState,
+            unreadCount = agg.unreadCount,
+            netWorthUSD = agg.netWorthUSD
         )
     }.stateIn(
         scope = viewModelScope,
