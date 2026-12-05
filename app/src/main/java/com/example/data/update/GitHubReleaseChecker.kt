@@ -65,7 +65,7 @@ object GitHubReleaseChecker {
     private const val MAX_APK_BYTES = 120L * 1024L * 1024L // 120 MB safety ceiling
     private const val MAX_REDIRECTS = 5
 
-    const val CHECK_INTERVAL_MS: Long = 12L * 60L * 60L * 1000L // 12 hours to save data & battery
+    const val CHECK_INTERVAL_MS: Long = 2L * 60L * 60L * 1000L // 2 hours for timely release discovery with low battery use
 
     suspend fun checkLatestRelease(
         repoSlug: String,

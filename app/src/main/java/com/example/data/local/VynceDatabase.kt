@@ -15,10 +15,11 @@ import com.example.model.AppSettings
         SavingPotEntity::class,
         DebtRecordEntity::class,
         NotificationEntity::class,
+        CustomCategoryEntity::class,
         UserProfileEntity::class,
         AppSettingsEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class VynceDatabase : RoomDatabase() {
@@ -27,6 +28,28 @@ abstract class VynceDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var instance: VynceDatabase? = null
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE wallet_cards ADD COLUMN customColorHex TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS custom_categories (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        kind TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        icon TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "UPDATE app_settings SET githubRepo = 'Bagas240/Vynce' WHERE githubRepo = 'Bagas240/hhhhhhhhhhhhhhh' OR githubRepo = ''"
+                )
+                db.execSQL("UPDATE wallet_cards SET category = 'E-Money' WHERE category = 'E-Money NFC'")
+                db.execSQL("UPDATE wallet_cards SET title = 'E-Money' WHERE title = 'E-Money NFC'")
+            }
+        }
 
         private val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -88,7 +111,7 @@ abstract class VynceDatabase : RoomDatabase() {
                     VynceDatabase::class.java,
                     "vynce.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { instance = it }

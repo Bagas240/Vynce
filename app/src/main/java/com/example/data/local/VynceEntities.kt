@@ -7,6 +7,7 @@ import com.example.model.AllocationGroup
 import com.example.model.AppSettings
 import com.example.model.CardColorKey
 import com.example.model.CurrencyCode
+import com.example.model.CustomCategory
 import com.example.model.DebtKind
 import com.example.model.DebtRecord
 import com.example.model.DebtStatus
@@ -38,7 +39,17 @@ data class WalletCardEntity(
     val icon: String,
     val frozen: Boolean,
     val allocationGroup: String,
-    val customImagePath: String = ""
+    val customImagePath: String = "",
+    val customColorHex: String = ""
+)
+
+@Entity(tableName = "custom_categories")
+data class CustomCategoryEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val name: String,
+    val icon: String,
+    val createdAt: Long
 )
 
 @Entity(tableName = "transactions")
@@ -131,22 +142,31 @@ data class AppSettingsEntity(
     val lastUpdateCheckMs: Long = 0L
 )
 
-fun WalletCardEntity.toDomain() = WalletCard(
-    id = id,
-    type = WalletItemType.fromValue(type),
-    category = VaultCrypto.decrypt(category),
-    title = VaultCrypto.decrypt(title),
-    currency = currency,
-    balance = balance,
-    number = VaultCrypto.decrypt(number),
-    nfcUidHex = VaultCrypto.decrypt(nfcUidHex),
-    change = change,
-    color = CardColorKey.fromKey(color),
-    icon = icon,
-    frozen = frozen,
-    allocationGroup = AllocationGroup.fromValue(allocationGroup),
-    customImagePath = VaultCrypto.decrypt(customImagePath)
-)
+fun WalletCardEntity.toDomain(): WalletCard {
+    val decCategory = VaultCrypto.decrypt(category).let {
+        if (it.equals("E-Money NFC", ignoreCase = true)) "E-Money" else it
+    }
+    val decTitle = VaultCrypto.decrypt(title).let {
+        if (it.equals("E-Money NFC", ignoreCase = true)) "E-Money" else it
+    }
+    return WalletCard(
+        id = id,
+        type = WalletItemType.fromValue(type),
+        category = decCategory,
+        title = decTitle,
+        currency = currency,
+        balance = balance,
+        number = VaultCrypto.decrypt(number),
+        nfcUidHex = VaultCrypto.decrypt(nfcUidHex),
+        change = change,
+        color = CardColorKey.fromKey(color),
+        icon = icon,
+        frozen = frozen,
+        allocationGroup = AllocationGroup.fromValue(allocationGroup),
+        customImagePath = VaultCrypto.decrypt(customImagePath),
+        customColorHex = customColorHex
+    )
+}
 
 fun WalletCard.toEntity(sortOrder: Int) = WalletCardEntity(
     id = id,
@@ -163,21 +183,49 @@ fun WalletCard.toEntity(sortOrder: Int) = WalletCardEntity(
     icon = icon,
     frozen = frozen,
     allocationGroup = allocationGroup.value,
-    customImagePath = if (customImagePath.isBlank()) "" else VaultCrypto.encrypt(customImagePath)
+    customImagePath = if (customImagePath.isBlank()) "" else VaultCrypto.encrypt(customImagePath),
+    customColorHex = customColorHex
 )
 
-fun TransactionEntity.toDomain() = TransactionItem(
+fun CustomCategoryEntity.toDomain() = CustomCategory(
     id = id,
     kind = TransactionKind.fromValue(kind),
-    title = VaultCrypto.decrypt(title),
-    subtitle = VaultCrypto.decrypt(subtitle),
-    amount = amount,
-    category = SpendingCategory.fromDisplayName(category),
-    cardId = cardId,
-    toCardId = toCardId,
-    icon = icon,
-    timestamp = timestamp
+    name = VaultCrypto.decrypt(name),
+    icon = icon
 )
+
+fun CustomCategory.toEntity(createdAt: Long) = CustomCategoryEntity(
+    id = id,
+    kind = kind.value,
+    name = VaultCrypto.encrypt(name),
+    icon = icon,
+    createdAt = createdAt
+)
+
+fun TransactionEntity.toDomain(): TransactionItem {
+    val decryptedCat = VaultCrypto.decrypt(category)
+    val matchedEnum = SpendingCategory.entries.firstOrNull {
+        it.displayName.equals(decryptedCat, ignoreCase = true)
+    }
+    val txKind = TransactionKind.fromValue(kind)
+    return TransactionItem(
+        id = id,
+        kind = txKind,
+        title = VaultCrypto.decrypt(title),
+        subtitle = VaultCrypto.decrypt(subtitle),
+        amount = amount,
+        category = matchedEnum ?: if (txKind == TransactionKind.INCOME) {
+            SpendingCategory.SALARY_TRANSFERS
+        } else {
+            SpendingCategory.GROCERIES_DINING
+        },
+        cardId = cardId,
+        toCardId = toCardId,
+        icon = icon,
+        timestamp = timestamp,
+        customCategory = if (matchedEnum == null && decryptedCat.isNotBlank()) decryptedCat else null
+    )
+}
 
 fun TransactionItem.toEntity(createdAt: Long) = TransactionEntity(
     id = id,
@@ -186,7 +234,7 @@ fun TransactionItem.toEntity(createdAt: Long) = TransactionEntity(
     title = VaultCrypto.encrypt(title),
     subtitle = VaultCrypto.encrypt(subtitle),
     amount = amount,
-    category = category.displayName,
+    category = effectiveCategoryName,
     cardId = cardId,
     toCardId = toCardId,
     icon = icon,
@@ -311,7 +359,9 @@ fun AppSettingsEntity.toDomain() = AppSettings(
     privacyMode = privacyMode,
     hapticFeedback = hapticFeedback,
     autoCheckUpdates = autoCheckUpdates,
-    githubRepo = githubRepo,
+    githubRepo = githubRepo.takeIf {
+        it.isNotBlank() && !it.equals("Bagas240/hhhhhhhhhhhhhhh", ignoreCase = true)
+    } ?: AppSettings.DEFAULT_GITHUB_REPO,
     lastUpdateCheckMs = lastUpdateCheckMs
 )
 

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -76,7 +78,7 @@ import com.example.ui.components.iosPressScale
 import com.example.ui.components.vynceIcon
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
-import com.example.ui.theme.containerAndContentColors
+import com.example.ui.theme.resolveContainerAndContentColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -99,6 +101,7 @@ internal val WALLET_SWATCHES = listOf(
     CardColorKey.CARD_FOREST to "Cerulean",
     CardColorKey.CARD_SAND to "Mist",
     CardColorKey.CARD_SLATE to "Ocean",
+    CardColorKey.CARD_SAGE to "Sage",
     CardColorKey.CARD_PLUM to "Cobalt"
 )
 
@@ -189,6 +192,9 @@ internal fun AppleWalletDeck(
     var isSwipingHorizontal by remember { mutableStateOf(false) }
     var dragSwipeX by remember { mutableFloatStateOf(0f) }
     var verticalPullDelta by remember { mutableFloatStateOf(0f) }
+    var deckWidthPx by remember { mutableFloatStateOf(0f) }
+    var exitingCardId by remember { mutableStateOf<String?>(null) }
+    val exitAnimX = remember { Animatable(0f) }
 
     LaunchedEffect(frontCardId) {
         isSwipingHorizontal = false
@@ -199,6 +205,7 @@ internal fun AppleWalletDeck(
     LaunchedEffect(filterKey) {
         draggingCardId = null
         draggingOffsetY = 0f
+        exitingCardId = null
         isFrontFlipped = false
     }
 
@@ -222,6 +229,7 @@ internal fun AppleWalletDeck(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(animatedTotalHeight)
+                .onSizeChanged { deckWidthPx = it.width.toFloat() }
                 .pointerInput(isFanned) {
                     detectVerticalDragGestures(
                         onDragStart = { verticalPullDelta = 0f },
@@ -244,7 +252,8 @@ internal fun AppleWalletDeck(
                 key(card.id) {
                     val isFront = idx == 0
                     val isDraggingThis = draggingCardId == card.id
-                    val (bgColor, fgColor) = card.color.containerAndContentColors()
+                    val isExitingBehind = exitingCardId == card.id
+                    val (bgColor, fgColor) = card.resolveContainerAndContentColors()
                     val displayBalance = if (card.currency == "EUR") {
                         uiState.formatMoney(card.balance, currencyOverride = "EUR")
                     } else {
@@ -335,31 +344,30 @@ internal fun AppleWalletDeck(
 
                     val zOrder = when {
                         isDraggingThis -> 200f
+                        isExitingBehind -> 15f
                         isFront -> 100f
                         else -> (100 - idx).toFloat()
                     }
                     val dropDistancePx = remember(density) { with(density) { 28.dp.toPx() } }
-                    val swipeThresholdPx = remember(density) { with(density) { 88.dp.toPx() } }
+                    val swipeThresholdPx = remember(density) { with(density) { 76.dp.toPx() } }
 
                     val cardModifier = Modifier
                         .fillMaxWidth()
                         .height(cardHeight)
                         .zIndex(zOrder)
                         .graphicsLayer {
-                            val frontSwipe = if (isFront && isSwipingHorizontal) {
-                                dragSwipeX
-                            } else if (!isFront && isSwipingHorizontal) {
-                                dragSwipeX
-                            } else {
-                                horizontalSwipeOffset.value
+                            val activeDragX = if (isSwipingHorizontal) dragSwipeX else horizontalSwipeOffset.value
+                            val swipeX = when {
+                                isExitingBehind -> exitAnimX.value
+                                isFront -> activeDragX
+                                else -> -activeDragX * (0.05f * idx.coerceAtMost(3))
                             }
-                            val swipeX = if (isFront) frontSwipe else (-frontSwipe * (0.06f * idx.coerceAtMost(3)))
                             val dragY = if (isDraggingThis) draggingOffsetY else 0f
                             val dropOffsetPx = (1f - entranceProgress.value) * -dropDistancePx
-                            val swipeTilt = if (isFront) {
-                                (frontSwipe / 32f).coerceIn(-10f, 10f)
-                            } else {
-                                (-frontSwipe / 90f).coerceIn(-3f, 3f)
+                            val swipeTilt = when {
+                                isExitingBehind -> (exitAnimX.value / 36f).coerceIn(-9f, 9f)
+                                isFront -> (activeDragX / 32f).coerceIn(-10f, 10f)
+                                else -> (-activeDragX / 90f).coerceIn(-3f, 3f)
                             }
                             val entranceScale = 0.90f + 0.10f * entranceProgress.value
                             val s = animatedScale.value * entranceScale
@@ -408,20 +416,43 @@ internal fun AppleWalletDeck(
                                                 }
                                             }
                                             val finalX = dragSwipeX
-                                            scope.launch {
-                                                horizontalSwipeOffset.snapTo(finalX)
+                                            if (completed && abs(finalX) > swipeThresholdPx) {
+                                                // Immediately send card behind the deck without pausing mid-air
                                                 isSwipingHorizontal = false
                                                 dragSwipeX = 0f
-                                                if (completed && abs(finalX) > swipeThresholdPx) {
-                                                    val exitTarget = if (finalX > 0) 420f else -420f
-                                                    horizontalSwipeOffset.animateTo(
-                                                        exitTarget,
-                                                        spring(stiffness = Spring.StiffnessMedium)
-                                                    )
-                                                    isFrontFlipped = false
-                                                    onShuffleFrontToBack(card.id)
+                                                isFrontFlipped = false
+                                                val movedCardId = card.id
+                                                exitingCardId = movedCardId
+                                                scope.launch {
                                                     horizontalSwipeOffset.snapTo(0f)
-                                                } else {
+                                                    exitAnimX.snapTo(finalX)
+                                                }
+                                                onShuffleFrontToBack(movedCardId)
+                                                scope.launch {
+                                                    val sign = if (finalX >= 0f) 1f else -1f
+                                                    val peakClearance = (deckWidthPx * 0.42f).coerceAtLeast(180f)
+                                                    if (abs(finalX) < peakClearance) {
+                                                        exitAnimX.animateTo(
+                                                            targetValue = sign * peakClearance,
+                                                            animationSpec = tween(durationMillis = 85)
+                                                        )
+                                                    }
+                                                    exitAnimX.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(
+                                                            dampingRatio = 0.84f,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        )
+                                                    )
+                                                    if (exitingCardId == movedCardId) {
+                                                        exitingCardId = null
+                                                    }
+                                                }
+                                            } else {
+                                                scope.launch {
+                                                    horizontalSwipeOffset.snapTo(finalX)
+                                                    isSwipingHorizontal = false
+                                                    dragSwipeX = 0f
                                                     horizontalSwipeOffset.animateTo(
                                                         0f,
                                                         spring(

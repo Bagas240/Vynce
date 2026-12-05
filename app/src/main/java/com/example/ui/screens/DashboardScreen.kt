@@ -19,10 +19,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -53,7 +55,8 @@ fun DashboardScreen(
     widthSizeClass: WindowWidthSizeClass,
     onNavigate: (PageId) -> Unit,
     onOpenQuickAdd: (TransactionKind) -> Unit,
-    onOpenTransfer: () -> Unit
+    onOpenTransfer: () -> Unit,
+    onTogglePrivacy: () -> Unit
 ) {
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
     val bottomPad = if (isExpanded) 24.dp else 112.dp
@@ -80,6 +83,7 @@ fun DashboardScreen(
                             uiState = uiState,
                             onOpenQuickAdd = onOpenQuickAdd,
                             onOpenTransfer = onOpenTransfer,
+                            onTogglePrivacy = onTogglePrivacy,
                             modifier = Modifier.vynceStaggeredReveal(0)
                         )
                         BalancesSnapshotSection(
@@ -108,6 +112,7 @@ fun DashboardScreen(
                     uiState = uiState,
                     onOpenQuickAdd = onOpenQuickAdd,
                     onOpenTransfer = onOpenTransfer,
+                    onTogglePrivacy = onTogglePrivacy,
                     modifier = Modifier.vynceStaggeredReveal(0)
                 )
             }
@@ -136,6 +141,7 @@ private fun DashboardHeroCard(
     uiState: VynceUiState,
     onOpenQuickAdd: (TransactionKind) -> Unit,
     onOpenTransfer: () -> Unit,
+    onTogglePrivacy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val netFlow = remember(uiState.transactions) {
@@ -183,14 +189,46 @@ private fun DashboardHeroCard(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = uiState.formatMoney(uiState.netWorthUSD),
-                style = MaterialTheme.typography.displayLarge.copy(
-                    fontFeatureSettings = "tnum"
-                ),
-                color = VynceTheme.colors.onHeroContainer,
-                modifier = Modifier.testTag("dashboard_net_worth")
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = uiState.formatMoney(uiState.netWorthUSD),
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = VynceTheme.colors.onHeroContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .testTag("dashboard_net_worth")
+                )
+                IconButton(
+                    onClick = onTogglePrivacy,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(VynceTheme.colors.onHeroContainer.copy(alpha = 0.14f))
+                        .testTag("dashboard_privacy_toggle")
+                ) {
+                    Icon(
+                        imageVector = vynceIcon(
+                            if (uiState.settings.privacyMode) "visibility_off" else "visibility"
+                        ),
+                        contentDescription = if (uiState.settings.privacyMode) {
+                            "Show nominal balances"
+                        } else {
+                            "Hide nominal balances"
+                        },
+                        tint = VynceTheme.colors.onHeroContainer,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
             Text(
                 text = if (!hasActivity) {
                     "Add a wallet card or transaction to begin"

@@ -19,6 +19,7 @@ import com.example.model.AllocationGroup
 import com.example.model.AppSettings
 import com.example.model.CardColorKey
 import com.example.model.CurrencyCode
+import com.example.model.CustomCategory
 import com.example.model.DebtKind
 import com.example.model.DebtRecord
 import com.example.model.DebtStatus
@@ -67,7 +68,11 @@ data class EmoneySyncOutcome(
 
 class VynceRepository(private val database: VynceDatabase) {
     private val dao = database.vynceDao()
-    private val json = Json { prettyPrint = true }
+    private val json = Json {
+        prettyPrint = true
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
     private val initMutex = Mutex()
     private val _streakCelebrations = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val streakCelebrations: SharedFlow<Int> = _streakCelebrations.asSharedFlow()
@@ -82,7 +87,8 @@ class VynceRepository(private val database: VynceDatabase) {
         dao.observeDebts().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
         dao.observeProfile().map { it?.toDomain() ?: VynceDefaults.initialProfile }.distinctUntilChanged(),
         dao.observeSettings().map { it?.toDomain() ?: VynceDefaults.initialSettings }.distinctUntilChanged(),
-        dao.observeNotifications().map { list -> list.map { it.toDomain() } }.distinctUntilChanged()
+        dao.observeNotifications().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
+        dao.observeCustomCategories().map { list -> list.map { it.toDomain() } }.distinctUntilChanged()
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         VyncePersistedState(
@@ -92,7 +98,8 @@ class VynceRepository(private val database: VynceDatabase) {
             debts = values[3] as List<DebtRecord>,
             profile = values[4] as UserProfile,
             settings = values[5] as AppSettings,
-            notifications = values[6] as List<NotificationItem>
+            notifications = values[6] as List<NotificationItem>,
+            customCategories = values[7] as List<CustomCategory>
         )
     }
         .distinctUntilChanged()
@@ -106,12 +113,18 @@ class VynceRepository(private val database: VynceDatabase) {
                 if (dao.getProfileOnce() == null) {
                     dao.upsertProfile(VynceDefaults.initialProfile.toEntity())
                 }
-                if (dao.getSettingsOnce() == null) {
+                val existingSettings = dao.getSettingsOnce()
+                if (existingSettings == null) {
                     dao.upsertSettings(VynceDefaults.initialSettings.toEntity())
+                } else if (existingSettings.githubRepo.equals("Bagas240/hhhhhhhhhhhhhhh", ignoreCase = true) ||
+                    existingSettings.githubRepo.isBlank()
+                ) {
+                    dao.upsertSettings(existingSettings.copy(githubRepo = AppSettings.DEFAULT_GITHUB_REPO))
                 }
                 val existingCards = dao.getCardsOnce().map { it.toDomain() }
                 if (existingCards.none {
                         it.id == VynceDefaults.DEFAULT_EMONEY_CARD_ID ||
+                            it.category.equals("E-Money", ignoreCase = true) ||
                             it.category.equals("E-Money NFC", ignoreCase = true)
                     }
                 ) {
@@ -131,6 +144,7 @@ class VynceRepository(private val database: VynceDatabase) {
                 dao.clearPots()
                 dao.clearDebts()
                 dao.clearNotifications()
+                dao.clearCustomCategories()
                 dao.upsertProfile(VynceDefaults.initialProfile.toEntity())
                 dao.upsertSettings(VynceDefaults.initialSettings.toEntity())
                 dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
@@ -271,10 +285,10 @@ class VynceRepository(private val database: VynceDatabase) {
             val milestoneNotif = NotificationItem(
                 id = uniqueId("n_streak", now),
                 title = "Yey, selamat! Streak $dayLabel!",
-                detail = if (nextDays in setOf(3, 6, 7, 14, 30)) {
-                    "Mantap! Api kamu naik level ke tier baru di hari ke-$nextDays."
+                detail = if (nextDays in setOf(2, 3, 5, 7, 10, 14, 21, 30, 45)) {
+                    "Mantap! Karakter streak kamu naik level ke tier baru di hari ke-$nextDays."
                 } else {
-                    "Api streak kamu tetap menyala hari ini ($dayLabel berturut-turut)."
+                    "Streak kamu tetap menyala hari ini ($dayLabel berturut-turut)."
                 },
                 time = "Baru saja",
                 read = false,
@@ -287,30 +301,69 @@ class VynceRepository(private val database: VynceDatabase) {
         return null
     }
 
+    suspend fun addCustomCategory(
+        kind: TransactionKind,
+        name: String,
+        icon: String = "label"
+    ): CustomCategory? {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty() || kind == TransactionKind.TRANSFER) return null
+        val defaultClash = SpendingCategory.entries.any { it.displayName.equals(cleanName, ignoreCase = true) }
+        if (defaultClash) return null
+
+        val now = System.currentTimeMillis()
+        return database.withTransaction {
+            val existing = dao.getCustomCategoriesOnce().map { it.toDomain() }
+            val duplicate = existing.firstOrNull {
+                it.kind == kind && it.name.equals(cleanName, ignoreCase = true)
+            }
+            if (duplicate != null) return@withTransaction duplicate
+            val created = CustomCategory(
+                id = uniqueId("cat", now),
+                kind = kind,
+                name = cleanName,
+                icon = icon.ifBlank { "label" }
+            )
+            dao.upsertCustomCategory(created.toEntity(createdAt = now))
+            created
+        }
+    }
+
+    suspend fun deleteCustomCategory(categoryId: String) {
+        dao.deleteCustomCategoryById(categoryId)
+    }
+
     suspend fun addTransaction(
         kind: TransactionKind,
         amount: Double,
         title: String,
         category: SpendingCategory,
-        cardId: String
+        cardId: String,
+        customCategory: String? = null
     ) {
         if (!amount.isFinite()) return
         val cleanAmount = round2(abs(amount))
         if (!cleanAmount.isFinite() || cleanAmount <= 0.0) return
 
         val now = System.currentTimeMillis()
-        val icon = when (category) {
-            SpendingCategory.HOUSING_UTILITIES -> "home_work"
-            SpendingCategory.GROCERIES_DINING -> "shopping_bag"
-            SpendingCategory.TRAVEL_TRANSIT -> "train"
-            SpendingCategory.SUBSCRIPTIONS -> "credit_card"
-            SpendingCategory.COFFEE_LEISURE -> "local_cafe"
-            SpendingCategory.SALARY_TRANSFERS -> "account_balance"
-            SpendingCategory.DIVIDENDS -> "trending_up"
+        val cleanCustom = customCategory?.trim()?.takeIf { it.isNotEmpty() }
+        val icon = if (cleanCustom != null) {
+            "label"
+        } else {
+            when (category) {
+                SpendingCategory.HOUSING_UTILITIES -> "home_work"
+                SpendingCategory.GROCERIES_DINING -> "shopping_bag"
+                SpendingCategory.TRAVEL_TRANSIT -> "train"
+                SpendingCategory.SUBSCRIPTIONS -> "credit_card"
+                SpendingCategory.COFFEE_LEISURE -> "local_cafe"
+                SpendingCategory.SALARY_TRANSFERS -> "account_balance"
+                SpendingCategory.DIVIDENDS -> "trending_up"
+            }
         }
 
         val resolvedTitle = title.trim().ifEmpty {
-            if (kind == TransactionKind.INCOME) "Incoming deposit" else "Card expense"
+            if (kind == TransactionKind.INCOME) cleanCustom ?: "Incoming deposit"
+            else cleanCustom ?: "Card expense"
         }
 
         database.withTransaction {
@@ -324,12 +377,13 @@ class VynceRepository(private val database: VynceDatabase) {
                 id = uniqueId("t", now),
                 kind = kind,
                 title = resolvedTitle,
-                subtitle = "Just now · $targetCardTitle",
+                subtitle = "${cleanCustom ?: category.displayName} · $targetCardTitle",
                 amount = cleanAmount,
                 category = category,
                 cardId = targetCardId,
                 icon = icon,
-                timestamp = "Just now"
+                timestamp = "Just now",
+                customCategory = cleanCustom
             )
 
             val settings = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
@@ -422,7 +476,8 @@ class VynceRepository(private val database: VynceDatabase) {
         icon: String,
         allocationGroup: AllocationGroup,
         currency: String = "IDR",
-        customImagePath: String = ""
+        customImagePath: String = "",
+        customColorHex: String = ""
     ): WalletCard {
         val now = System.currentTimeMillis()
         val safeBalance = if (balance.isFinite()) max(0.0, round2(balance)) else 0.0
@@ -440,7 +495,8 @@ class VynceRepository(private val database: VynceDatabase) {
             icon = icon,
             frozen = false,
             allocationGroup = allocationGroup,
-            customImagePath = customImagePath
+            customImagePath = customImagePath,
+            customColorHex = customColorHex
         )
         val bumpedDays = database.withTransaction {
             val existingCount = dao.getCardCount()
@@ -787,6 +843,96 @@ class VynceRepository(private val database: VynceDatabase) {
         json.encodeToString(snapshot)
     }
 
+    suspend fun importJson(rawJson: String): Result<Int> = withContext(Dispatchers.Default) {
+        runCatching {
+            val trimmed = rawJson.trim()
+            require(trimmed.isNotEmpty()) { "File backup kosong." }
+            require(trimmed.length <= 25_000_000) { "Ukuran file backup melebihi batas aman." }
+            val parsed = parseBackupJson(trimmed)
+            require(parsed.cards.size <= 500) { "Terlalu banyak kartu pada file backup." }
+            require(parsed.transactions.size <= 50_000) { "Terlalu banyak transaksi pada file backup." }
+
+            val now = System.currentTimeMillis()
+            val normalizedCards = parsed.cards.map { card ->
+                card.copy(
+                    category = if (card.category.equals("E-Money NFC", ignoreCase = true)) "E-Money" else card.category,
+                    title = if (card.title.equals("E-Money NFC", ignoreCase = true)) "E-Money" else card.title,
+                    balance = if (card.balance.isFinite()) max(0.0, round2(card.balance)) else 0.0
+                )
+            }
+            val normalizedSettings = parsed.settings.copy(
+                githubRepo = parsed.settings.githubRepo.takeIf {
+                    it.isNotBlank() && !it.equals("Bagas240/hhhhhhhhhhhhhhh", ignoreCase = true)
+                } ?: AppSettings.DEFAULT_GITHUB_REPO
+            )
+
+            database.withTransaction {
+                val existingProfile = dao.getProfileOnce()
+                dao.clearCards()
+                dao.clearTransactions()
+                dao.clearPots()
+                dao.clearDebts()
+                dao.clearNotifications()
+                dao.clearCustomCategories()
+
+                if (normalizedCards.isEmpty()) {
+                    dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
+                } else {
+                    dao.upsertCards(normalizedCards.mapIndexed { idx, card -> card.toEntity(sortOrder = idx) })
+                }
+
+                if (parsed.transactions.isNotEmpty()) {
+                    dao.upsertTransactions(
+                        parsed.transactions.mapIndexed { idx, tx ->
+                            tx.toEntity(createdAt = now - idx)
+                        }
+                    )
+                }
+                if (parsed.savingsPots.isNotEmpty()) {
+                    dao.upsertPots(
+                        parsed.savingsPots.mapIndexed { idx, pot ->
+                            pot.toEntity(createdAt = now - idx)
+                        }
+                    )
+                }
+                if (parsed.debts.isNotEmpty()) {
+                    dao.upsertDebts(
+                        parsed.debts.mapIndexed { idx, debt ->
+                            debt.toEntity(createdAt = now - idx)
+                        }
+                    )
+                }
+                if (parsed.notifications.isNotEmpty()) {
+                    dao.upsertNotifications(
+                        parsed.notifications.mapIndexed { idx, notif ->
+                            notif.toEntity(createdAt = now - idx)
+                        }
+                    )
+                }
+                if (parsed.customCategories.isNotEmpty()) {
+                    dao.upsertCustomCategories(
+                        parsed.customCategories.mapIndexed { idx, cat ->
+                            cat.toEntity(createdAt = now + idx)
+                        }
+                    )
+                }
+
+                val restoredProfile = parsed.profile.copy(
+                    onboarded = existingProfile?.onboarded ?: true,
+                    initials = parsed.profile.initials.ifBlank { computeInitials(parsed.profile.name) }
+                )
+                dao.upsertProfile(
+                    restoredProfile.toEntity(
+                        pinHash = existingProfile?.pinHash.orEmpty(),
+                        pinSalt = existingProfile?.pinSalt.orEmpty()
+                    )
+                )
+                dao.upsertSettings(normalizedSettings.toEntity())
+            }
+            normalizedCards.size + parsed.transactions.size + parsed.savingsPots.size + parsed.debts.size
+        }
+    }
+
     suspend fun exportExcelBytes(): ByteArray = withContext(Dispatchers.Default) {
         val snapshot = stateFlow.first()
         ExcelWorkbookExporter.generateWorkbookBytes(snapshot)
@@ -794,6 +940,13 @@ class VynceRepository(private val database: VynceDatabase) {
 
     companion object {
         private val WHITESPACE_REGEX = Regex("\\s+")
+        private val backupJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        internal fun parseBackupJson(rawJson: String): VyncePersistedState =
+            backupJson.decodeFromString(rawJson)
 
         private val twoDecimalFormatter: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
             NumberFormat.getNumberInstance(Locale.US).apply {
@@ -864,7 +1017,7 @@ class VynceRepository(private val database: VynceDatabase) {
             val syncedCard = WalletCard(
                 id = resolvedId,
                 type = WalletItemType.CARD,
-                category = "E-Money NFC",
+                category = "E-Money",
                 title = scanResult.issuer.displayName,
                 currency = "IDR",
                 balance = syncedBalanceUsd,
@@ -875,7 +1028,8 @@ class VynceRepository(private val database: VynceDatabase) {
                 icon = "contactless",
                 frozen = matched?.frozen ?: false,
                 allocationGroup = AllocationGroup.CASH,
-                customImagePath = matched?.customImagePath.orEmpty()
+                customImagePath = matched?.customImagePath.orEmpty(),
+                customColorHex = matched?.customColorHex.orEmpty()
             )
 
             return EmoneySyncOutcome(

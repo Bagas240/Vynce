@@ -24,7 +24,7 @@ object VaultCrypto {
     private const val ENVELOPE_PREFIX = "enc:v1:"
     private const val PBKDF2_ITERATIONS = 120_000
     private const val PBKDF2_KEY_BITS = 256
-    private const val DECRYPT_CACHE_CAPACITY = 256
+    private const val DECRYPT_CACHE_CAPACITY = 2048
 
     private val secureRandom by lazy { SecureRandom() }
 

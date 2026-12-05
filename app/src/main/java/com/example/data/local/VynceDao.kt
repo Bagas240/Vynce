@@ -38,6 +38,9 @@ interface VynceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTransaction(tx: TransactionEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTransactions(txs: List<TransactionEntity>)
+
     @Query("DELETE FROM transactions")
     suspend fun clearTransactions()
 
@@ -50,6 +53,9 @@ interface VynceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPot(pot: SavingPotEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPots(pots: List<SavingPotEntity>)
+
     @Query("DELETE FROM saving_pots")
     suspend fun clearPots()
 
@@ -61,6 +67,9 @@ interface VynceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDebt(debt: DebtRecordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDebts(debts: List<DebtRecordEntity>)
 
     @Query("DELETE FROM debt_records WHERE id = :id")
     suspend fun deleteDebtById(id: String)
@@ -77,6 +86,9 @@ interface VynceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNotification(notification: NotificationEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNotifications(notifications: List<NotificationEntity>)
+
     @Query("UPDATE notifications SET read = 1")
     suspend fun markAllNotificationsRead()
 
@@ -88,6 +100,24 @@ interface VynceDao {
 
     @Query("DELETE FROM notifications")
     suspend fun clearNotifications()
+
+    @Query("SELECT * FROM custom_categories ORDER BY createdAt ASC")
+    fun observeCustomCategories(): Flow<List<CustomCategoryEntity>>
+
+    @Query("SELECT * FROM custom_categories ORDER BY createdAt ASC")
+    suspend fun getCustomCategoriesOnce(): List<CustomCategoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomCategory(category: CustomCategoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomCategories(categories: List<CustomCategoryEntity>)
+
+    @Query("DELETE FROM custom_categories WHERE id = :id")
+    suspend fun deleteCustomCategoryById(id: String)
+
+    @Query("DELETE FROM custom_categories")
+    suspend fun clearCustomCategories()
 
     @Query("SELECT * FROM user_profile WHERE id = 1")
     fun observeProfile(): Flow<UserProfileEntity?>

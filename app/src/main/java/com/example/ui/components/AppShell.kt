@@ -114,10 +114,15 @@ private val EXPANDED_NAV_ITEMS = listOf(
 
 fun streakFlameColor(tier: StreakTier): Color = when (tier) {
     StreakTier.EMBER -> StreakYellow
+    StreakTier.FLARE -> Color(0xFFFB923C)
     StreakTier.BLAZE -> StreakRed
+    StreakTier.TORCH -> Color(0xFFF59E0B)
     StreakTier.PLASMA -> StreakPurple
+    StreakTier.INFERNO -> Color(0xFFEC4899)
     StreakTier.OBSIDIAN -> StreakBlack
+    StreakTier.AURORA -> Color(0xFF14B8A6)
     StreakTier.NOVA -> StreakWhite
+    StreakTier.SOLARIS -> Color(0xFFFACC15)
 }
 
 @Composable
@@ -130,7 +135,6 @@ fun AppShell(
     onOpenNotifications: () -> Unit,
     onOpenStreak: () -> Unit,
     onToggleTheme: () -> Unit,
-    onTogglePrivacy: () -> Unit,
     content: @Composable () -> Unit
 ) {
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
@@ -170,10 +174,8 @@ fun AppShell(
                 ) {
                     ExpandedUtilityBar(
                         activePage = uiState.activePage,
-                        privacyMode = uiState.settings.privacyMode,
                         streakDays = uiState.profile.streakDays,
                         unreadCount = uiState.unreadCount,
-                        onTogglePrivacy = onTogglePrivacy,
                         onOpenStreak = onOpenStreak,
                         onOpenNotifications = onOpenNotifications
                     )
@@ -873,7 +875,7 @@ private fun ExpandedNavigationSidebar(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${uiState.settings.primaryCurrency.name} · ${if (uiState.settings.privacyMode) "Masked" else "Standard"}",
+                            text = "${uiState.settings.primaryCurrency.name} · Vault",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -905,10 +907,8 @@ private fun ExpandedNavigationSidebar(
 @Composable
 private fun ExpandedUtilityBar(
     activePage: PageId,
-    privacyMode: Boolean,
     streakDays: Int,
     unreadCount: Int,
-    onTogglePrivacy: () -> Unit,
     onOpenStreak: () -> Unit,
     onOpenNotifications: () -> Unit
 ) {
@@ -944,29 +944,6 @@ private fun ExpandedUtilityBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             StreakFlameBadge(days = streakDays, onClick = onOpenStreak)
-
-            Surface(
-                onClick = onTogglePrivacy,
-                shape = CircleShape,
-                color = VynceTheme.colors.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = vynceIcon(if (privacyMode) "visibility" else "visibility_off"),
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = if (privacyMode) "Show balances" else "Mask balances",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
 
             Box {
                 IconButton(

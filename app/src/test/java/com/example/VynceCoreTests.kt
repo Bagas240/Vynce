@@ -7,20 +7,25 @@ import com.example.data.security.AppIntegrityGuard
 import com.example.data.security.VaultCrypto
 import com.example.data.update.GitHubReleaseChecker
 import com.example.model.AllocationGroup
+import com.example.model.AppSettings
 import com.example.model.CardColorKey
 import com.example.model.CurrencyCode
+import com.example.model.CustomCategory
 import com.example.model.DebtKind
 import com.example.model.DebtRecord
 import com.example.model.DebtStatus
 import com.example.model.PotBadgeColor
 import com.example.model.SavingPot
 import com.example.model.SpendingCategory
+import com.example.model.StreakTier
 import com.example.model.TransactionItem
 import com.example.model.TransactionKind
 import com.example.model.VyncePersistedState
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
 import com.example.model.parseMoneyInput
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.example.nfc.EmoneyApduParser
 import com.example.nfc.EmoneyIssuer
 import com.example.nfc.EmoneyNfcService
@@ -228,27 +233,28 @@ class VynceCoreTests {
 
     @Test
     fun githubReleaseCheckerValidatesVersionsAndUrlsStrictly() {
-        assertTrue(GitHubReleaseChecker.isNewerVersion("v1.1.1.2", "1.1.1.1"))
-        assertTrue(GitHubReleaseChecker.isNewerVersion("1.2.0.0", "1.1.1.1"))
-        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.1", "1.1.1.1"))
-        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.0.9", "1.1.1.1"))
+        assertTrue(GitHubReleaseChecker.isNewerVersion("v1.1.1.3", "1.1.1.2"))
+        assertTrue(GitHubReleaseChecker.isNewerVersion("1.2.0.0", "1.1.1.3"))
+        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.3", "1.1.1.3"))
+        assertFalse(GitHubReleaseChecker.isNewerVersion("v1.1.1.2", "1.1.1.3"))
 
-        val repo = "Bagas240/hhhhhhhhhhhhhhh"
+        val repo = AppSettings.DEFAULT_GITHUB_REPO
+        assertEquals("Bagas240/Vynce", repo)
         assertNotNull(
             GitHubReleaseChecker.sanitizeGitHubReleaseUrl(
-                "https://github.com/Bagas240/hhhhhhhhhhhhhhh/releases/tag/v1.1.1.2",
+                "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.3",
                 repo
             )
         )
         assertNull(
             GitHubReleaseChecker.sanitizeGitHubReleaseUrl(
-                "http://github.com/Bagas240/hhhhhhhhhhhhhhh/releases/tag/v1.1.1.2",
+                "http://github.com/Bagas240/Vynce/releases/tag/v1.1.1.3",
                 repo
             )
         )
         assertNull(
             GitHubReleaseChecker.sanitizeGitHubReleaseUrl(
-                "https://evil.example.com/Bagas240/hhhhhhhhhhhhhhh/releases/tag/v1.1.1.2",
+                "https://evil.example.com/Bagas240/Vynce/releases/tag/v1.1.1.3",
                 repo
             )
         )
@@ -265,27 +271,27 @@ class VynceCoreTests {
 
         val releaseJson = """
             {
-              "tag_name": "v1.1.1.2",
-              "name": "Vynce v1.1.1.2",
-              "html_url": "https://github.com/Bagas240/hhhhhhhhhhhhhhh/releases/tag/v1.1.1.2",
-              "published_at": "2026-12-02T00:00:00Z",
+              "tag_name": "v1.1.1.3",
+              "name": "Vynce v1.1.1.3",
+              "html_url": "https://github.com/Bagas240/Vynce/releases/tag/v1.1.1.3",
+              "published_at": "2026-12-04T00:00:00Z",
               "draft": false,
               "prerelease": false,
               "assets": [
                 {
                   "name": "app-debug.apk",
-                  "browser_download_url": "https://github.com/Bagas240/hhhhhhhhhhhhhhh/releases/download/v1.1.1.2/app-debug.apk",
+                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.3/app-debug.apk",
                   "size": 12000000
                 },
                 {
                   "name": "app-release.apk",
-                  "browser_download_url": "https://github.com/Bagas240/hhhhhhhhhhhhhhh/releases/download/v1.1.1.2/app-release.apk",
+                  "browser_download_url": "https://github.com/Bagas240/Vynce/releases/download/v1.1.1.3/app-release.apk",
                   "size": 8500000
                 }
               ]
             }
         """.trimIndent()
-        val checkResult = GitHubReleaseChecker.parseReleaseCheckResponse(releaseJson, repo, "1.1.1.1")
+        val checkResult = GitHubReleaseChecker.parseReleaseCheckResponse(releaseJson, repo, "1.1.1.2")
         assertTrue(checkResult is com.example.data.update.UpdateCheckResult.UpdateAvailable)
         val releaseInfo = (checkResult as com.example.data.update.UpdateCheckResult.UpdateAvailable).release
         assertEquals("app-release.apk", releaseInfo.apkFileName)
@@ -323,13 +329,20 @@ class VynceCoreTests {
     }
 
     @Test
-    fun streakTierProgressionMapsDaysAccurately() {
-        assertEquals(com.example.model.StreakTier.EMBER, com.example.model.StreakTier.fromDays(1))
-        assertEquals(com.example.model.StreakTier.BLAZE, com.example.model.StreakTier.fromDays(3))
-        assertEquals(com.example.model.StreakTier.BLAZE, com.example.model.StreakTier.fromDays(6))
-        assertEquals(com.example.model.StreakTier.PLASMA, com.example.model.StreakTier.fromDays(7))
-        assertEquals(com.example.model.StreakTier.OBSIDIAN, com.example.model.StreakTier.fromDays(14))
-        assertEquals(com.example.model.StreakTier.NOVA, com.example.model.StreakTier.fromDays(30))
+    fun streakTierProgressionMapsAllTenLevelsAccurately() {
+        assertEquals(StreakTier.EMBER, StreakTier.fromDays(1))
+        assertEquals(StreakTier.FLARE, StreakTier.fromDays(2))
+        assertEquals(StreakTier.BLAZE, StreakTier.fromDays(3))
+        assertEquals(StreakTier.BLAZE, StreakTier.fromDays(4))
+        assertEquals(StreakTier.TORCH, StreakTier.fromDays(5))
+        assertEquals(StreakTier.TORCH, StreakTier.fromDays(6))
+        assertEquals(StreakTier.PLASMA, StreakTier.fromDays(7))
+        assertEquals(StreakTier.INFERNO, StreakTier.fromDays(10))
+        assertEquals(StreakTier.OBSIDIAN, StreakTier.fromDays(14))
+        assertEquals(StreakTier.AURORA, StreakTier.fromDays(21))
+        assertEquals(StreakTier.NOVA, StreakTier.fromDays(30))
+        assertEquals(StreakTier.SOLARIS, StreakTier.fromDays(45))
+        assertEquals(10, StreakTier.entries.size)
     }
 
     @Test
@@ -350,15 +363,74 @@ class VynceCoreTests {
     }
 
     @Test
-    fun defaultsIncludeIdrCurrencyAndSingleEmoneyNfcCard() {
+    fun defaultsIncludeIdrCurrencyAndSingleEmoneyCard() {
         assertEquals(CurrencyCode.IDR, VynceDefaults.initialSettings.primaryCurrency)
         assertEquals(1, VynceDefaults.initialCards.size)
         val defaultCard = VynceDefaults.initialCards.first()
         assertEquals(VynceDefaults.DEFAULT_EMONEY_CARD_ID, defaultCard.id)
-        assertEquals("E-Money NFC", defaultCard.category)
+        assertEquals("E-Money", defaultCard.category)
 
         val usdBase = CurrencyCode.IDR.toUsdBase(50_000.0)
         assertEquals(50_000.0, CurrencyCode.IDR.fromUsdBase(usdBase), 0.01)
+    }
+
+    @Test
+    fun jsonBackupRoundTripPreservesCustomCategoriesAndCustomCardColors() {
+        val original = VyncePersistedState(
+            cards = listOf(
+                WalletCard(
+                    id = "cash_1",
+                    type = WalletItemType.CARD,
+                    category = "Cash",
+                    title = "Petty Cash",
+                    currency = "IDR",
+                    balance = 25.0,
+                    number = "Cash Wallet",
+                    change = "Local Cash",
+                    color = CardColorKey.CARD_FOREST,
+                    icon = "payments",
+                    frozen = false,
+                    allocationGroup = AllocationGroup.CASH,
+                    customColorHex = "#1597FF"
+                )
+            ),
+            transactions = listOf(
+                TransactionItem(
+                    id = "tx_custom",
+                    kind = TransactionKind.INCOME,
+                    title = "Design Retainer",
+                    subtitle = "Freelance",
+                    amount = 300.0,
+                    category = SpendingCategory.SALARY_TRANSFERS,
+                    cardId = "cash_1",
+                    icon = "arrow_downward",
+                    timestamp = "2026-12-04",
+                    customCategory = "Freelance"
+                )
+            ),
+            savingsPots = emptyList(),
+            debts = emptyList(),
+            profile = VynceDefaults.initialProfile.copy(name = "Bagas", onboarded = true),
+            settings = VynceDefaults.initialSettings,
+            notifications = emptyList(),
+            customCategories = listOf(
+                CustomCategory(
+                    id = "cat_freelance",
+                    kind = TransactionKind.INCOME,
+                    name = "Freelance"
+                )
+            )
+        )
+
+        val serializer = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val encoded = serializer.encodeToString(original)
+        val decoded = VynceRepository.parseBackupJson(encoded)
+
+        assertEquals(1, decoded.customCategories.size)
+        assertEquals("Freelance", decoded.customCategories.first().name)
+        assertEquals("#1597FF", decoded.cards.first().customColorHex)
+        assertEquals("Cash", decoded.cards.first().category)
+        assertEquals("Freelance", decoded.transactions.first().effectiveCategoryName)
     }
 
     @Test

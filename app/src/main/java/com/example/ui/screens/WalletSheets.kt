@@ -28,17 +28,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -71,12 +81,23 @@ import com.example.ui.components.vynceIcon
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 import com.example.ui.theme.containerAndContentColors
+import com.example.ui.theme.contrastForegroundFor
+import com.example.ui.theme.parseHexColorOrNull
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
 private val WALLET_KIND_ROWS = listOf(
-    listOf("card" to "Bank / E-Wallet", "emoney" to "E-Money NFC"),
+    listOf("card" to "Bank / E-Wallet", "emoney" to "E-Money", "cash" to "Cash"),
     listOf("asset" to "Stocks / ETF", "crypto" to "Crypto")
+)
+
+private val EXTENDED_HEX_SWATCHES = listOf(
+    "#0E9F6E" to "Emerald",
+    "#E05638" to "Coral",
+    "#7C3AED" to "Violet",
+    "#182230" to "Midnight",
+    "#D9468F" to "Rose",
+    "#C98A1A" to "Gold"
 )
 
 private val WALLET_CURRENCY_OPTIONS = listOf(
@@ -536,13 +557,13 @@ internal fun CardActivitySheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AddWalletCardSheet(
     primaryCurrency: CurrencyCode,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
     onDismiss: () -> Unit,
-    onCreate: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String) -> Unit
+    onCreate: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -553,8 +574,21 @@ internal fun AddWalletCardSheet(
         mutableStateOf(if (primaryCurrency == CurrencyCode.USD) CurrencyCode.USD else CurrencyCode.IDR)
     }
     var selectedColor by remember { mutableStateOf(CardColorKey.CARD_MINT) }
+    var selectedCustomHex by remember { mutableStateOf("") }
+    var customPickerExpanded by remember { mutableStateOf(false) }
+    var customHue by remember { mutableFloatStateOf(206f) }
+    var customSat by remember { mutableFloatStateOf(0.84f) }
+    var customVal by remember { mutableFloatStateOf(0.92f) }
+    var customHexInput by remember { mutableStateOf("#1597FF") }
     var customImagePath by remember { mutableStateOf("") }
     var isProcessingPhoto by remember { mutableStateOf(false) }
+
+    fun updateHexFromHsv(h: Float, s: Float, v: Float) {
+        val colorInt = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))
+        val hex = String.format("#%06X", 0xFFFFFF and colorInt)
+        customHexInput = hex
+        selectedCustomHex = hex
+    }
 
     val cardPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -649,6 +683,7 @@ internal fun AddWalletCardSheet(
                     Text(
                         when (assetKind) {
                             "emoney" -> "e.g. Mandiri e-Money / BCA Flazz"
+                            "cash" -> "e.g. Cash Wallet, Petty Cash"
                             "asset" -> "e.g. Bibit / Fidelity"
                             "crypto" -> "e.g. Bitcoin Wallet"
                             else -> "e.g. BCA, Mandiri, GoPay"
@@ -719,16 +754,59 @@ internal fun AddWalletCardSheet(
                     .testTag("add_wallet_value_input")
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Card color",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Card color",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        onClick = {
+                            customPickerExpanded = !customPickerExpanded
+                            if (customPickerExpanded && selectedCustomHex.isBlank()) {
+                                updateHexFromHsv(customHue, customSat, customVal)
+                            }
+                        },
+                        modifier = Modifier.testTag("add_wallet_custom_color_toggle"),
+                        shape = CircleShape,
+                        color = if (customPickerExpanded || (selectedCustomHex.isNotBlank() && EXTENDED_HEX_SWATCHES.none { it.first == selectedCustomHex }))
+                            MaterialTheme.colorScheme.primaryContainer
+                        else VynceTheme.colors.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = vynceIcon("palette"),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Custom color",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     WALLET_SWATCHES.forEach { (colorKey, label) ->
                         val (bg, _) = colorKey.containerAndContentColors()
-                        val selected = selectedColor == colorKey
+                        val selected = selectedCustomHex.isBlank() && selectedColor == colorKey
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
@@ -740,9 +818,181 @@ internal fun AddWalletCardSheet(
                                     else MaterialTheme.colorScheme.outlineVariant,
                                     shape = CircleShape
                                 )
-                                .clickable { selectedColor = colorKey }
+                                .clickable {
+                                    selectedColor = colorKey
+                                    selectedCustomHex = ""
+                                }
                                 .testTag("add_wallet_color_${label.lowercase()}")
                         )
+                    }
+                    EXTENDED_HEX_SWATCHES.forEach { (hex, label) ->
+                        val bg = parseHexColorOrNull(hex) ?: Color(0xFF1597FF)
+                        val selected = selectedCustomHex.equals(hex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape
+                                )
+                                .clickable {
+                                    selectedCustomHex = hex
+                                    customHexInput = hex
+                                    val hsv = FloatArray(3)
+                                    android.graphics.Color.colorToHSV(bg.toArgb(), hsv)
+                                    customHue = hsv[0]
+                                    customSat = hsv[1]
+                                    customVal = hsv[2]
+                                }
+                                .testTag("add_wallet_hex_${label.lowercase()}")
+                        )
+                    }
+                }
+
+                if (customPickerExpanded) {
+                    val previewBg = parseHexColorOrNull(selectedCustomHex)
+                        ?: Color(android.graphics.Color.HSVToColor(floatArrayOf(customHue, customSat, customVal)))
+                    val previewFg = contrastForegroundFor(previewBg)
+                    VynceSurfaceCard(
+                        containerColor = VynceTheme.colors.surfaceContainerLow,
+                        cornerRadius = 16
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = previewBg,
+                                contentColor = previewFg
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = nameText.ifBlank { "Preview Card" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = previewFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = customHexInput.uppercase(),
+                                        style = MonoTextStyle,
+                                        color = previewFg
+                                    )
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Hue (${customHue.toInt()}°)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(10.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    Color.Red,
+                                                    Color.Yellow,
+                                                    Color.Green,
+                                                    Color.Cyan,
+                                                    Color.Blue,
+                                                    Color.Magenta,
+                                                    Color.Red
+                                                )
+                                            )
+                                        )
+                                )
+                                Slider(
+                                    value = customHue,
+                                    onValueChange = {
+                                        customHue = it
+                                        updateHexFromHsv(customHue, customSat, customVal)
+                                    },
+                                    valueRange = 0f..360f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = previewBg,
+                                        activeTrackColor = previewBg
+                                    )
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Saturation (${(customSat * 100).toInt()}%)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Slider(
+                                        value = customSat,
+                                        onValueChange = {
+                                            customSat = it
+                                            updateHexFromHsv(customHue, customSat, customVal)
+                                        },
+                                        valueRange = 0f..1f
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Brightness (${(customVal * 100).toInt()}%)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Slider(
+                                        value = customVal,
+                                        onValueChange = {
+                                            customVal = it
+                                            updateHexFromHsv(customHue, customSat, customVal)
+                                        },
+                                        valueRange = 0.16f..1f
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = customHexInput,
+                                onValueChange = { raw ->
+                                    val cleaned = raw.uppercase().take(7)
+                                    customHexInput = cleaned
+                                    val parsed = parseHexColorOrNull(cleaned)
+                                    if (parsed != null) {
+                                        selectedCustomHex = if (cleaned.startsWith("#")) cleaned else "#$cleaned"
+                                        val hsv = FloatArray(3)
+                                        android.graphics.Color.colorToHSV(parsed.toArgb(), hsv)
+                                        customHue = hsv[0]
+                                        customSat = hsv[1]
+                                        customVal = hsv[2].coerceAtLeast(0.16f)
+                                    }
+                                },
+                                label = { Text("Hex color (#RRGGBB)") },
+                                singleLine = true,
+                                textStyle = MonoTextStyle,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("add_wallet_hex_input")
+                            )
+                        }
                     }
                 }
             }
@@ -844,22 +1094,24 @@ internal fun AddWalletCardSheet(
                 onClick = {
                     val valNum = parsedBalance ?: return@VyncePrimaryButton
                     val balanceUsdBase = inputCurrency.toUsdBase(valNum)
-                    val isCard = assetKind == "card" || assetKind == "emoney"
+                    val isCard = assetKind == "card" || assetKind == "emoney" || assetKind == "cash"
                     val type = if (isCard) WalletItemType.CARD else WalletItemType.ASSET
                     val category = when (assetKind) {
-                        "emoney" -> "E-Money NFC"
+                        "emoney" -> "E-Money"
+                        "cash" -> "Cash"
                         "card" -> "Bank Card"
                         "crypto" -> "Digital Asset"
                         else -> "Equities / ETF"
                     }
                     val icon = when (assetKind) {
                         "emoney" -> "contactless"
+                        "cash" -> "payments"
                         "card" -> "credit_card"
                         "crypto" -> "token"
                         else -> "show_chart"
                     }
                     val group = when (assetKind) {
-                        "card", "emoney" -> AllocationGroup.CASH
+                        "card", "emoney", "cash" -> AllocationGroup.CASH
                         "crypto" -> AllocationGroup.CRYPTO
                         else -> AllocationGroup.STOCKS
                     }
@@ -873,7 +1125,8 @@ internal fun AddWalletCardSheet(
                         icon,
                         group,
                         inputCurrency.name,
-                        customImagePath
+                        customImagePath,
+                        selectedCustomHex
                     )
                 },
                 modifier = Modifier.testTag("add_wallet_submit_button")

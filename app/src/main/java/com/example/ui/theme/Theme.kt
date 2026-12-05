@@ -11,8 +11,10 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.example.model.CardColorKey
+import com.example.model.WalletCard
 
 private val VynceLightColorScheme = lightColorScheme(
     primary = LightPrimary,
@@ -192,6 +194,33 @@ fun CardColorKey.containerAndContentColors(): Pair<Color, Color> {
         CardColorKey.CARD_SLATE -> c.cardSlate to c.onCardSlate
         CardColorKey.CARD_SAGE -> c.cardSage to c.onCardSage
         CardColorKey.CARD_PLUM -> c.cardPlum to c.onCardPlum
+    }
+}
+
+fun parseHexColorOrNull(hex: String): Color? {
+    val clean = hex.trim()
+    if (clean.isEmpty()) return null
+    val normalized = if (clean.startsWith("#")) clean else "#$clean"
+    if (normalized.length != 7 && normalized.length != 9) return null
+    return try {
+        Color(android.graphics.Color.parseColor(normalized))
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+fun contrastForegroundFor(background: Color): Color {
+    return if (background.luminance() > 0.46f) Color(0xFF081624) else Color.White
+}
+
+@Composable
+@ReadOnlyComposable
+fun WalletCard.resolveContainerAndContentColors(): Pair<Color, Color> {
+    val customBg = parseHexColorOrNull(customColorHex)
+    return if (customBg != null) {
+        customBg to contrastForegroundFor(customBg)
+    } else {
+        color.containerAndContentColors()
     }
 }
 

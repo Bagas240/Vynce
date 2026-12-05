@@ -17,16 +17,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,7 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.model.CurrencyCode
+import com.example.model.CustomCategory
 import com.example.model.SpendingCategory
 import com.example.model.TransactionKind
 import com.example.model.WalletCard
@@ -60,9 +67,12 @@ fun QuickAddModal(
     initialKind: TransactionKind,
     initialCardId: String,
     cards: List<WalletCard>,
+    customCategories: List<CustomCategory> = emptyList(),
     primaryCurrency: CurrencyCode = CurrencyCode.IDR,
     onDismiss: () -> Unit,
-    onSave: (TransactionKind, Double, String, SpendingCategory, String) -> Unit,
+    onAddCustomCategory: (TransactionKind, String) -> Unit = { _, _ -> },
+    onDeleteCustomCategory: (String) -> Unit = {},
+    onSave: (TransactionKind, Double, String, SpendingCategory, String, String?) -> Unit,
     onNavigateToWallet: () -> Unit = {}
 ) {
     if (!open) return
@@ -79,6 +89,9 @@ fun QuickAddModal(
             else SpendingCategory.GROCERIES_DINING
         )
     }
+    var selectedCustomCategory by remember(open, initialKind) { mutableStateOf<String?>(null) }
+    var addingCustomCategory by remember(open) { mutableStateOf(false) }
+    var newCategoryInput by remember(open) { mutableStateOf("") }
 
     LaunchedEffect(open, cards) {
         if (open && cards.isNotEmpty() && cards.none { it.id == cardId }) {
@@ -91,10 +104,14 @@ fun QuickAddModal(
     } else {
         SpendingCategory.expenseCategories
     }
+    val matchingCustomCategories = remember(customCategories, kind) {
+        customCategories.filter { it.kind == kind }
+    }
 
     val selectedCard = cards.firstOrNull { it.id == cardId } ?: cards.firstOrNull()
     var accountExpanded by remember { mutableStateOf(false) }
     var categoryExpanded by remember { mutableStateOf(false) }
+    val activeCategoryLabel = selectedCustomCategory ?: category.displayName
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -200,6 +217,8 @@ fun QuickAddModal(
                                 .clip(CircleShape)
                                 .clickable {
                                     kind = optionKind
+                                    selectedCustomCategory = null
+                                    addingCustomCategory = false
                                     category = if (optionKind == TransactionKind.INCOME) {
                                         SpendingCategory.SALARY_TRANSFERS
                                     } else {
@@ -271,6 +290,7 @@ fun QuickAddModal(
                             readOnly = true,
                             label = { Text("Wallet / Card") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = accountExpanded) },
+                            singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -283,7 +303,7 @@ fun QuickAddModal(
                         ) {
                             cards.forEach { card ->
                                 DropdownMenuItem(
-                                    text = { Text(card.title) },
+                                    text = { Text(card.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     onClick = {
                                         cardId = card.id
                                         accountExpanded = false
@@ -299,11 +319,12 @@ fun QuickAddModal(
                         modifier = Modifier.weight(1f)
                     ) {
                         OutlinedTextField(
-                            value = category.displayName,
+                            value = activeCategoryLabel,
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Category") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                            singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -316,12 +337,150 @@ fun QuickAddModal(
                         ) {
                             availableCategories.forEach { cat ->
                                 DropdownMenuItem(
-                                    text = { Text(cat.displayName) },
+                                    text = { Text(cat.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     onClick = {
                                         category = cat
+                                        selectedCustomCategory = null
                                         categoryExpanded = false
                                     }
                                 )
+                            }
+                            if (matchingCustomCategories.isNotEmpty()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                matchingCustomCategories.forEach { custom ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = custom.name,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = vynceIcon(custom.icon),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = {
+                                                    if (selectedCustomCategory == custom.name) {
+                                                        selectedCustomCategory = null
+                                                    }
+                                                    onDeleteCustomCategory(custom.id)
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = vynceIcon("delete_outline"),
+                                                    contentDescription = "Delete ${custom.name}",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            selectedCustomCategory = custom.name
+                                            categoryExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Add custom category",
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = vynceIcon("add"),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    categoryExpanded = false
+                                    addingCustomCategory = true
+                                },
+                                modifier = Modifier.testTag("quick_add_new_category_item")
+                            )
+                        }
+                    }
+                }
+
+                if (addingCustomCategory) {
+                    VynceSurfaceCard(
+                        containerColor = VynceTheme.colors.surfaceContainerLow,
+                        cornerRadius = 16
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = newCategoryInput,
+                                onValueChange = { newCategoryInput = it },
+                                label = {
+                                    Text(
+                                        if (kind == TransactionKind.INCOME) "New income category"
+                                        else "New expense category"
+                                    )
+                                },
+                                placeholder = {
+                                    Text(
+                                        if (kind == TransactionKind.INCOME) "e.g. Freelance, Bonus"
+                                        else "e.g. Kesehatan, Hobi"
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_add_custom_cat_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        addingCustomCategory = false
+                                        newCategoryInput = ""
+                                    }
+                                ) {
+                                    Text("Cancel")
+                                }
+                                Surface(
+                                    onClick = {
+                                        val trimmed = newCategoryInput.trim()
+                                        if (trimmed.isNotEmpty()) {
+                                            onAddCustomCategory(kind, trimmed)
+                                            selectedCustomCategory = trimmed
+                                            newCategoryInput = ""
+                                            addingCustomCategory = false
+                                        }
+                                    },
+                                    enabled = newCategoryInput.isNotBlank(),
+                                    shape = CircleShape,
+                                    color = if (newCategoryInput.isNotBlank()) VynceTheme.colors.accent
+                                    else VynceTheme.colors.surfaceContainerHigh,
+                                    contentColor = if (newCategoryInput.isNotBlank()) VynceTheme.colors.onAccent
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("quick_add_custom_cat_save")
+                                ) {
+                                    Text(
+                                        text = "Add category",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -337,10 +496,13 @@ fun QuickAddModal(
                     onClick = {
                         val num = parsedAmount ?: return@VyncePrimaryButton
                         val amountUsdBase = primaryCurrency.toUsdBase(num)
-                        val finalTitle = titleText.trim().ifEmpty {
-                            if (kind == TransactionKind.INCOME) "Income" else category.displayName
+                        val fallbackTitle = selectedCustomCategory ?: if (kind == TransactionKind.INCOME) {
+                            "Income"
+                        } else {
+                            category.displayName
                         }
-                        onSave(kind, amountUsdBase, finalTitle, category, targetCardId)
+                        val finalTitle = titleText.trim().ifEmpty { fallbackTitle }
+                        onSave(kind, amountUsdBase, finalTitle, category, targetCardId, selectedCustomCategory)
                         onDismiss()
                     },
                     modifier = Modifier

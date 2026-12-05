@@ -104,7 +104,6 @@ fun SettingsScreen(
     onToggleTransactionAlerts: () -> Unit,
     onToggleWeeklyDigest: () -> Unit,
     onToggleDebtSavingsReminders: () -> Unit,
-    onTogglePrivacyMode: () -> Unit,
     onToggleHapticFeedback: () -> Unit,
     onSetAutoCheckUpdates: (Boolean) -> Unit,
     onSetGithubRepo: (String) -> Unit,
@@ -112,6 +111,7 @@ fun SettingsScreen(
     onNavigate: (PageId) -> Unit,
     onRequestExportExcelBytes: suspend () -> ByteArray,
     onRequestExportJson: suspend () -> String,
+    onRequestImportJson: (String) -> Unit,
     onShowToast: (String) -> Unit,
     onLockSession: () -> Unit,
     onEraseAllData: () -> Unit
@@ -167,6 +167,31 @@ fun SettingsScreen(
                 } else {
                     onShowToast("Failed to export JSON backup.")
                 }
+            }
+        }
+    }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val rawResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val stream = context.contentResolver.openInputStream(uri)
+                            ?: error("Unable to open backup file")
+                        stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    }
+                }
+                rawResult.fold(
+                    onSuccess = { payload ->
+                        activeModal = null
+                        onRequestImportJson(payload)
+                    },
+                    onFailure = {
+                        onShowToast("Failed to read backup file.")
+                    }
+                )
             }
         }
     }
@@ -268,8 +293,6 @@ fun SettingsScreen(
                             onOpenCurrency = { activeModal = SettingsModalKind.CURRENCY }
                         )
                         DataPrivacySection(
-                            uiState = uiState,
-                            onTogglePrivacy = onTogglePrivacyMode,
                             onOpenExport = { activeModal = SettingsModalKind.EXPORT }
                         )
                         AppUpdatesSection(
@@ -317,8 +340,6 @@ fun SettingsScreen(
             }
             item {
                 DataPrivacySection(
-                    uiState = uiState,
-                    onTogglePrivacy = onTogglePrivacyMode,
                     onOpenExport = { activeModal = SettingsModalKind.EXPORT }
                 )
             }
@@ -400,6 +421,9 @@ fun SettingsScreen(
             onExportJson = {
                 val fileName = "vynce-backup-${LocalDate.now()}.json"
                 exportJsonLauncher.launch(fileName)
+            },
+            onImportJson = {
+                importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             }
         )
         SettingsModalKind.UPDATE_REPO -> UpdateRepoSheet(
@@ -525,13 +549,11 @@ private fun NotificationsSection(
 
 @Composable
 private fun DataPrivacySection(
-    uiState: VynceUiState,
-    onTogglePrivacy: () -> Unit,
     onOpenExport: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "Security & export",
+            text = "Security & backup",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
@@ -540,17 +562,10 @@ private fun DataPrivacySection(
             containerColor = VynceTheme.colors.surfaceContainerLowest,
             cornerRadius = 20
         ) {
-            SettingsToggleRow(
-                icon = "visibility_off",
-                title = "Privacy mode",
-                checked = uiState.settings.privacyMode,
-                onToggle = onTogglePrivacy,
-                tag = "settings_switch_privacy"
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingsActionRow(
                 icon = "table_view",
-                title = "Export to Excel & backup",
+                title = "Export & import backup",
+                subtitle = "Excel (.xlsx) & JSON restore",
                 onClick = onOpenExport,
                 tag = "settings_export_row"
             )
@@ -1132,7 +1147,8 @@ private fun CurrencyPickerSheet(
 private fun ExportArchiveSheet(
     onDismiss: () -> Unit,
     onExportExcel: () -> Unit,
-    onExportJson: () -> Unit
+    onExportJson: () -> Unit,
+    onImportJson: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1150,12 +1166,12 @@ private fun ExportArchiveSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             VynceModalHeader(
-                title = "Export wealth ledger",
+                title = "Export & import backup",
                 onClose = onDismiss,
                 closeTag = "export_close_button"
             )
             Text(
-                text = "Generate a multi-sheet Excel workbook (Summary, Wallets, Transactions, Savings Pots, Debts) or a portable JSON backup directly on this device.",
+                text = "Generate a multi-sheet Excel workbook (.xlsx), save a portable JSON backup before updating Vynce, or restore an existing .json backup onto this device.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1176,9 +1192,45 @@ private fun ExportArchiveSheet(
                 color = VynceTheme.colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = vynceIcon("download"),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Text(
                         text = "Download JSON backup (.json)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            Surface(
+                onClick = onImportJson,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .testTag("export_import_button"),
+                shape = CircleShape,
+                color = VynceTheme.colors.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = vynceIcon("upload_file"),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Import JSON backup (.json)",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -1226,7 +1278,7 @@ private fun UpdateRepoSheet(
                 value = repoText,
                 onValueChange = { repoText = it.filter { ch -> !ch.isWhitespace() } },
                 label = { Text("GitHub repository (owner/repo)") },
-                placeholder = { Text("Bagas240/hhhhhhhhhhhhhhh") },
+                placeholder = { Text("Bagas240/Vynce") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier

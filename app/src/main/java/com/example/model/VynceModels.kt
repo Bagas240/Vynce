@@ -72,7 +72,8 @@ data class WalletCard(
     val icon: String,
     val frozen: Boolean,
     val allocationGroup: AllocationGroup,
-    val customImagePath: String = ""
+    val customImagePath: String = "",
+    val customColorHex: String = ""
 )
 
 @Serializable
@@ -117,6 +118,14 @@ enum class SpendingCategory(val displayName: String) {
 }
 
 @Serializable
+data class CustomCategory(
+    val id: String,
+    val kind: TransactionKind,
+    val name: String,
+    val icon: String = "label"
+)
+
+@Serializable
 data class TransactionItem(
     val id: String,
     val kind: TransactionKind,
@@ -127,8 +136,12 @@ data class TransactionItem(
     val cardId: String,
     val toCardId: String? = null,
     val icon: String,
-    val timestamp: String
-)
+    val timestamp: String,
+    val customCategory: String? = null
+) {
+    val effectiveCategoryName: String
+        get() = customCategory?.takeIf { it.isNotBlank() } ?: category.displayName
+}
 
 @Serializable
 enum class PotBadgeColor(val value: String) {
@@ -226,19 +239,29 @@ enum class ThemeMode(val value: String) {
     }
 }
 
-enum class StreakTier(val label: String, val minDays: Int) {
-    EMBER("Yellow Flame", 1),
-    BLAZE("Crimson Flame", 3),
-    PLASMA("Violet Flame", 7),
-    OBSIDIAN("Obsidian Flame", 14),
-    NOVA("Pure White Flame", 30);
+enum class StreakTier(val label: String, val minDays: Int, val levelNum: Int) {
+    EMBER("Percik", 1, 1),
+    FLARE("Surya", 2, 2),
+    BLAZE("Api Muda", 3, 3),
+    TORCH("Obor Biru", 5, 4),
+    PLASMA("Ksatria", 7, 5),
+    INFERNO("Penjaga", 10, 6),
+    OBSIDIAN("Bayangan", 14, 7),
+    AURORA("Aurora", 21, 8),
+    NOVA("Nova", 30, 9),
+    SOLARIS("Solaris", 45, 10);
 
     companion object {
         fun fromDays(days: Int): StreakTier = when {
+            days >= 45 -> SOLARIS
             days >= 30 -> NOVA
+            days >= 21 -> AURORA
             days >= 14 -> OBSIDIAN
+            days >= 10 -> INFERNO
             days >= 7 -> PLASMA
+            days >= 5 -> TORCH
             days >= 3 -> BLAZE
+            days >= 2 -> FLARE
             else -> EMBER
         }
     }
@@ -272,7 +295,7 @@ data class AppSettings(
     val lastUpdateCheckMs: Long = 0L
 ) {
     companion object {
-        const val DEFAULT_GITHUB_REPO = "Bagas240/hhhhhhhhhhhhhhh"
+        const val DEFAULT_GITHUB_REPO = "Bagas240/Vynce"
     }
 }
 
@@ -297,7 +320,8 @@ data class VyncePersistedState(
     val debts: List<DebtRecord>,
     val profile: UserProfile,
     val settings: AppSettings,
-    val notifications: List<NotificationItem>
+    val notifications: List<NotificationItem>,
+    val customCategories: List<CustomCategory> = emptyList()
 )
 
 private val IDR_THOUSANDS_DOT_REGEX = Regex("^-?\\d{1,3}(\\.\\d{3})+$")

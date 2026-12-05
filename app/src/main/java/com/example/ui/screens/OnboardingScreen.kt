@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -58,7 +55,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -72,8 +68,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.ProfileAvatarStore
-import com.example.data.rememberProfileAvatar
 import com.example.model.CurrencyCode
 import com.example.ui.components.MotionGraphicBackdrop
 import com.example.ui.components.VynceMint
@@ -93,21 +87,9 @@ fun OnboardingScreen(
     hapticEnabled: Boolean = true,
     onComplete: (name: String, username: String, pin: String, preferredCurrency: CurrencyCode) -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
-    val avatarBitmap = rememberProfileAvatar()
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                ProfileAvatarStore.saveFromUri(context, uri)
-            }
-        }
-    }
 
     var step by remember { mutableStateOf(OnboardingStep.IDENTITY) }
     var name by remember { mutableStateOf("") }
@@ -125,7 +107,6 @@ fun OnboardingScreen(
 
     val trimmedName = name.trim()
     val cleanedUsername = username.trim().trimStart('@').replace(" ", "")
-    val initials = remember(trimmedName) { computeInitials(trimmedName) }
 
     fun triggerHaptic() {
         if (hapticEnabled) {
@@ -297,13 +278,6 @@ fun OnboardingScreen(
                         },
                         profileCardName = trimmedName,
                         profileCardHandle = if (cleanedUsername.isNotBlank()) "@$cleanedUsername" else null,
-                        avatarInitials = initials ?: "VN",
-                        avatarBitmap = avatarBitmap,
-                        onPickAvatarPhoto = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
                         badgeIconName = if (isConfirm) "verified_user" else "lock",
                         title = if (isConfirm) "Confirm your PIN" else "Lock your vault",
                         subtitle = if (isConfirm) {

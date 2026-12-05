@@ -87,9 +87,9 @@ fun MotionGraphicBackdrop(
         remember {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color(0xFF0E1115),
-                    Color(0xFF141A22),
-                    Color(0xFF0F1318)
+                    Color(0xFF1597FF),
+                    Color(0xFF118DF2),
+                    Color(0xFF1597FF)
                 )
             )
         }
@@ -97,21 +97,21 @@ fun MotionGraphicBackdrop(
         VynceTheme.backgroundBrush
     }
 
-    val skyAlpha = if (intense) 0.14f else if (isDark) 0.11f else 0.11f
-    val mintAlpha = if (intense) 0.08f else if (isDark) 0.04f else 0.09f
+    val skyAlpha = if (intense) 0.18f else if (isDark) 0.11f else 0.11f
+    val mintAlpha = if (intense) 0.12f else if (isDark) 0.04f else 0.09f
 
-    val skyBlobBrush = remember(skyAlpha, isDark) {
+    val skyBlobBrush = remember(skyAlpha, isDark, intense) {
         Brush.radialGradient(
             colors = listOf(
-                (if (isDark) Color(0xFF235699) else VynceSky).copy(alpha = skyAlpha),
+                (if (intense) Color.White else if (isDark) Color(0xFF235699) else VynceSky).copy(alpha = skyAlpha),
                 Color.Transparent
             )
         )
     }
-    val mintBlobBrush = remember(mintAlpha, isDark) {
+    val mintBlobBrush = remember(mintAlpha, isDark, intense) {
         Brush.radialGradient(
             colors = listOf(
-                (if (isDark) Color(0xFF1B3A63) else VynceMint).copy(alpha = mintAlpha),
+                (if (intense) Color(0xFF66C2FF) else if (isDark) Color(0xFF1B3A63) else VynceMint).copy(alpha = mintAlpha),
                 Color.Transparent
             )
         )
@@ -147,123 +147,137 @@ fun MotionGraphicBackdrop(
     }
 }
 
-// Animated emblem drawn via PathMeasure stroke reveal.
+// Animated emblem matching Vynce's #1597FF twin-wave app icon via PathMeasure stroke reveal.
 @Composable
 fun KineticVynceEmblem(
     modifier: Modifier = Modifier
 ) {
-    val containerScale = remember { Animatable(0.62f) }
+    val containerScale = remember { Animatable(0.68f) }
     val containerAlpha = remember { Animatable(0f) }
-    val containerTilt = remember { Animatable(-12f) }
-    val vDrawProgress = remember { Animatable(0f) }
-    val dotPop = remember { Animatable(0f) }
+    val waveDrawProgress = remember { Animatable(0f) }
+    val lowerWaveProgress = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
         launch {
             containerAlpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
             )
         }
         launch {
             containerScale.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.62f,
+                    dampingRatio = 0.66f,
                     stiffness = Spring.StiffnessMediumLow
                 )
             )
         }
         launch {
-            containerTilt.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.68f,
-                    stiffness = Spring.StiffnessLow
-                )
+            delay(140)
+            waveDrawProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
             )
         }
         launch {
-            delay(180)
-            vDrawProgress.animateTo(
+            delay(260)
+            lowerWaveProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
-            )
-        }
-        launch {
-            delay(620)
-            dotPop.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.50f,
-                    stiffness = Spring.StiffnessMedium
-                )
+                animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
             )
         }
     }
 
     val pathMeasure = remember { PathMeasure() }
-    val fullVPath = remember { Path() }
-    val partialVPath = remember { Path() }
-    val containerBrush = remember {
-        Brush.linearGradient(colors = listOf(Color(0xFF132A45), Color(0xFF0A192D)))
-    }
-    val borderBrush = remember {
-        Brush.linearGradient(colors = listOf(VynceMint.copy(alpha = 0.85f), VynceSky.copy(alpha = 0.78f)))
-    }
-    val vStrokeBrush = remember {
-        Brush.linearGradient(colors = listOf(VynceMint, VynceSky))
-    }
+    val upperWavePath = remember { Path() }
+    val partialUpperPath = remember { Path() }
+    val lowerWavePath = remember { Path() }
+    val partialLowerPath = remember { Path() }
     val emblemShape = remember { RoundedCornerShape(30.dp) }
 
     Box(
         modifier = modifier
-            .size(104.dp)
+            .size(116.dp)
             .graphicsLayer {
                 alpha = containerAlpha.value
                 scaleX = containerScale.value
                 scaleY = containerScale.value
-                rotationZ = containerTilt.value
             }
             .clip(emblemShape)
-            .background(containerBrush)
-            .border(width = 1.6.dp, brush = borderBrush, shape = emblemShape),
+            .background(Color(0xFF1597FF))
+            .border(width = 1.4.dp, color = Color.White.copy(alpha = 0.34f), shape = emblemShape),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(52.dp)) {
-            val strokeW = 6.5.dp.toPx()
-            fullVPath.reset()
-            fullVPath.moveTo(size.width * 0.16f, size.height * 0.22f)
-            fullVPath.lineTo(size.width * 0.50f, size.height * 0.82f)
-            fullVPath.lineTo(size.width * 0.84f, size.height * 0.22f)
+        Canvas(modifier = Modifier.size(86.dp)) {
+            val w = size.width
+            val h = size.height
+            val strokeW = (w * 0.072f).coerceAtLeast(4.dp.toPx())
 
-            partialVPath.reset()
-            pathMeasure.setPath(fullVPath, false)
+            upperWavePath.reset()
+            upperWavePath.moveTo(w * 0.08f, h * 0.47f)
+            upperWavePath.cubicTo(
+                w * 0.22f, h * 0.41f,
+                w * 0.29f, h * 0.21f,
+                w * 0.42f, h * 0.21f
+            )
+            upperWavePath.cubicTo(
+                w * 0.55f, h * 0.21f,
+                w * 0.59f, h * 0.50f,
+                w * 0.71f, h * 0.50f
+            )
+            upperWavePath.cubicTo(
+                w * 0.81f, h * 0.50f,
+                w * 0.87f, h * 0.39f,
+                w * 0.94f, h * 0.31f
+            )
+
+            lowerWavePath.reset()
+            lowerWavePath.moveTo(w * 0.24f, h * 0.59f)
+            lowerWavePath.cubicTo(
+                w * 0.27f, h * 0.45f,
+                w * 0.33f, h * 0.43f,
+                w * 0.39f, h * 0.44f
+            )
+            lowerWavePath.cubicTo(
+                w * 0.47f, h * 0.45f,
+                w * 0.49f, h * 0.74f,
+                w * 0.62f, h * 0.74f
+            )
+            lowerWavePath.cubicTo(
+                w * 0.74f, h * 0.74f,
+                w * 0.83f, h * 0.58f,
+                w * 0.92f, h * 0.37f
+            )
+
+            partialUpperPath.reset()
+            pathMeasure.setPath(upperWavePath, false)
             pathMeasure.getSegment(
                 startDistance = 0f,
-                stopDistance = pathMeasure.length * vDrawProgress.value.coerceIn(0f, 1f),
-                destination = partialVPath,
+                stopDistance = pathMeasure.length * waveDrawProgress.value.coerceIn(0f, 1f),
+                destination = partialUpperPath,
                 startWithMoveTo = true
             )
 
-            if (vDrawProgress.value > 0.01f) {
-                drawPath(
-                    path = partialVPath,
-                    brush = vStrokeBrush,
-                    style = Stroke(
-                        width = strokeW,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
-                )
-            }
+            partialLowerPath.reset()
+            pathMeasure.setPath(lowerWavePath, false)
+            pathMeasure.getSegment(
+                startDistance = 0f,
+                stopDistance = pathMeasure.length * lowerWaveProgress.value.coerceIn(0f, 1f),
+                destination = partialLowerPath,
+                startWithMoveTo = true
+            )
 
-            if (dotPop.value > 0.01f) {
-                drawCircle(
-                    color = VynceMint,
-                    radius = 4.dp.toPx() * dotPop.value.coerceIn(0f, 1.15f),
-                    center = Offset(size.width * 0.50f, size.height * 0.26f)
-                )
+            val strokeStyle = Stroke(
+                width = strokeW,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+            if (waveDrawProgress.value > 0.01f) {
+                drawPath(path = partialUpperPath, color = Color.White, style = strokeStyle)
+            }
+            if (lowerWaveProgress.value > 0.01f) {
+                drawPath(path = partialLowerPath, color = Color.White, style = strokeStyle)
             }
         }
     }

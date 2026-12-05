@@ -80,18 +80,61 @@ private data class BarPoint(
 )
 
 private data class CategorySpec(
-    val category: SpendingCategory,
+    val key: String,
+    val displayName: String,
     val icon: String,
     val barColor: @Composable () -> Color
 )
 
-private val CATEGORY_SPECS = listOf(
-    CategorySpec(SpendingCategory.HOUSING_UTILITIES, "home_work") { VynceTheme.colors.cardForest },
-    CategorySpec(SpendingCategory.GROCERIES_DINING, "shopping_bag") { VynceTheme.colors.accent },
-    CategorySpec(SpendingCategory.TRAVEL_TRANSIT, "train") { VynceTheme.colors.cardSage },
-    CategorySpec(SpendingCategory.SUBSCRIPTIONS, "credit_card") { VynceTheme.colors.cardSlate },
-    CategorySpec(SpendingCategory.COFFEE_LEISURE, "local_cafe") { VynceTheme.colors.cardPlum }
+private val BUILTIN_CATEGORY_SPECS = mapOf(
+    SpendingCategory.HOUSING_UTILITIES.displayName to CategorySpec(
+        key = SpendingCategory.HOUSING_UTILITIES.name,
+        displayName = SpendingCategory.HOUSING_UTILITIES.displayName,
+        icon = "home_work",
+        barColor = { VynceTheme.colors.cardForest }
+    ),
+    SpendingCategory.GROCERIES_DINING.displayName to CategorySpec(
+        key = SpendingCategory.GROCERIES_DINING.name,
+        displayName = SpendingCategory.GROCERIES_DINING.displayName,
+        icon = "shopping_bag",
+        barColor = { VynceTheme.colors.accent }
+    ),
+    SpendingCategory.TRAVEL_TRANSIT.displayName to CategorySpec(
+        key = SpendingCategory.TRAVEL_TRANSIT.name,
+        displayName = SpendingCategory.TRAVEL_TRANSIT.displayName,
+        icon = "train",
+        barColor = { VynceTheme.colors.cardSage }
+    ),
+    SpendingCategory.SUBSCRIPTIONS.displayName to CategorySpec(
+        key = SpendingCategory.SUBSCRIPTIONS.name,
+        displayName = SpendingCategory.SUBSCRIPTIONS.displayName,
+        icon = "credit_card",
+        barColor = { VynceTheme.colors.cardSlate }
+    ),
+    SpendingCategory.COFFEE_LEISURE.displayName to CategorySpec(
+        key = SpendingCategory.COFFEE_LEISURE.name,
+        displayName = SpendingCategory.COFFEE_LEISURE.displayName,
+        icon = "local_cafe",
+        barColor = { VynceTheme.colors.cardPlum }
+    )
 )
+
+private fun resolveCategorySpec(categoryName: String, colorIndex: Int): CategorySpec {
+    return BUILTIN_CATEGORY_SPECS[categoryName] ?: CategorySpec(
+        key = "custom_$categoryName",
+        displayName = categoryName,
+        icon = "label",
+        barColor = {
+            when (colorIndex % 5) {
+                0 -> VynceTheme.colors.accent
+                1 -> VynceTheme.colors.cardForest
+                2 -> VynceTheme.colors.cardSage
+                3 -> VynceTheme.colors.cardSlate
+                else -> VynceTheme.colors.cardPlum
+            }
+        }
+    )
+}
 
 @Composable
 fun AnalyticsScreen(
@@ -120,7 +163,7 @@ fun AnalyticsScreen(
 
     val computed = remember(scopedTransactions) {
         val recentExpenses = ArrayList<TransactionItem>(6)
-        val byCat = mutableMapOf<SpendingCategory, Double>()
+        val byCat = linkedMapOf<String, Double>()
         var expenseCount = 0
         var totalSpent = 0.0
         var totalInflow = 0.0
@@ -130,7 +173,8 @@ fun AnalyticsScreen(
                 TransactionKind.EXPENSE -> {
                     expenseCount++
                     totalSpent += tx.amount
-                    byCat[tx.category] = (byCat[tx.category] ?: 0.0) + tx.amount
+                    val catName = tx.effectiveCategoryName
+                    byCat[catName] = (byCat[catName] ?: 0.0) + tx.amount
                     if (recentExpenses.size < 6) {
                         recentExpenses.add(tx)
                     }
@@ -161,12 +205,12 @@ fun AnalyticsScreen(
             }
         }
 
-        val active = CATEGORY_SPECS
-            .mapNotNull { spec ->
-                val catAmount = byCat[spec.category] ?: 0.0
-                if (catAmount > 0.0) spec to catAmount else null
+        val active = byCat.entries
+            .filter { it.value > 0.0 }
+            .sortedByDescending { it.value }
+            .mapIndexed { idx, (name, amount) ->
+                resolveCategorySpec(name, idx) to amount
             }
-            .sortedByDescending { it.second }
         val sumAmount = active.sumOf { it.second }.takeIf { it > 0.0 } ?: 1.0
         val categoryRows = active.map { (spec, amount) ->
             val pct = max(4, ((amount / sumAmount) * 100.0).roundToInt())
@@ -419,7 +463,7 @@ fun AnalyticsScreen(
                                     "Add a wallet and log income or expense entries to see real-time category trends."
                                 }
                                 topCategory != null -> {
-                                    "Top spend is ${topCategory.first.category.displayName} (${uiState.formatMoney(topCategory.second)}, ${topCategory.third}% of expenses) with a ${computed.saveRatePct}% savings rate."
+                                    "Top spend is ${topCategory.first.displayName} (${uiState.formatMoney(topCategory.second)}, ${topCategory.third}% of expenses) with a ${computed.saveRatePct}% savings rate."
                                 }
                                 else -> {
                                     "You have ${uiState.formatMoney(computed.totalInflow)} recorded inflow with no expenses logged yet."
@@ -617,7 +661,7 @@ private fun CategoriesBreakdownCard(
                                 dampingRatio = 0.76f,
                                 stiffness = Spring.StiffnessMediumLow
                             ),
-                            label = "catPct_${spec.category.name}"
+                            label = "catPct_${spec.key}"
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
@@ -637,7 +681,7 @@ private fun CategoriesBreakdownCard(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = spec.category.displayName,
+                                        text = spec.displayName,
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,

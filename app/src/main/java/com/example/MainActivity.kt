@@ -223,8 +223,7 @@ private fun AuthenticatedAppContent(
             onOpenQuickAdd = { kind -> viewModel.openQuickAdd(kind) },
             onOpenNotifications = { viewModel.setNotificationsOpen(true) },
             onOpenStreak = { viewModel.setStreakOpen(true) },
-            onToggleTheme = viewModel::toggleTheme,
-            onTogglePrivacy = viewModel::togglePrivacyMode
+            onToggleTheme = viewModel::toggleTheme
         ) {
             AnimatedContent(
                 targetState = uiState.activePage,
@@ -258,13 +257,14 @@ private fun AuthenticatedAppContent(
                             } else {
                                 viewModel.setTransferOpen(true)
                             }
-                        }
+                        },
+                        onTogglePrivacy = viewModel::togglePrivacyMode
                     )
                     PageId.WALLET -> WalletScreen(
                         uiState = uiState,
                         widthSizeClass = widthSizeClass,
                         onOpenQuickAdd = viewModel::openQuickAdd,
-                        onAddWalletCard = { type, category, title, balance, number, color, icon, group, currency, customImagePath ->
+                        onAddWalletCard = { type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex ->
                             viewModel.addWalletCard(
                                 type = type,
                                 category = category,
@@ -275,7 +275,8 @@ private fun AuthenticatedAppContent(
                                 icon = icon,
                                 allocationGroup = group,
                                 currency = currency,
-                                customImagePath = customImagePath
+                                customImagePath = customImagePath,
+                                customColorHex = customColorHex
                             )
                         },
                         onUpdateCardArtwork = viewModel::updateWalletCardArtwork,
@@ -316,7 +317,6 @@ private fun AuthenticatedAppContent(
                         onToggleTransactionAlerts = viewModel::toggleTransactionAlerts,
                         onToggleWeeklyDigest = viewModel::toggleWeeklyDigest,
                         onToggleDebtSavingsReminders = viewModel::toggleDebtSavingsReminders,
-                        onTogglePrivacyMode = viewModel::togglePrivacyMode,
                         onToggleHapticFeedback = viewModel::toggleHapticFeedback,
                         onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                         onSetGithubRepo = viewModel::setGithubRepo,
@@ -324,6 +324,7 @@ private fun AuthenticatedAppContent(
                         onNavigate = viewModel::setActivePage,
                         onRequestExportExcelBytes = viewModel::getExportExcelBytes,
                         onRequestExportJson = viewModel::getExportJson,
+                        onRequestImportJson = viewModel::importBackupJson,
                         onShowToast = viewModel::showToast,
                         onLockSession = viewModel::lockSession,
                         onEraseAllData = viewModel::eraseAllData
@@ -376,8 +377,11 @@ private fun AuthenticatedAppContent(
         initialKind = uiState.quickAddInitialKind,
         initialCardId = uiState.quickAddInitialCardId,
         cards = uiState.cards,
+        customCategories = uiState.customCategories,
         primaryCurrency = uiState.settings.primaryCurrency,
         onDismiss = viewModel::closeQuickAdd,
+        onAddCustomCategory = viewModel::addCustomCategory,
+        onDeleteCustomCategory = viewModel::deleteCustomCategory,
         onSave = viewModel::addTransaction,
         onNavigateToWallet = { viewModel.setActivePage(PageId.WALLET) }
     )

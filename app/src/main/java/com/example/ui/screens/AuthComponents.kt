@@ -49,7 +49,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -58,30 +57,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.components.VynceAvatarBadge
 import com.example.ui.components.VynceMint
 import com.example.ui.components.VynceSky
 import com.example.ui.components.iosPressScale
 import com.example.ui.components.vynceIcon
 import com.example.ui.theme.VynceTheme
 
-private val WHITESPACE_REGEX = Regex("\\s+")
 private val KEYPAD_ROWS = listOf(
     listOf("1", "2", "3"),
     listOf("4", "5", "6"),
     listOf("7", "8", "9"),
     listOf("clear", "0", "backspace")
 )
-
-internal fun computeInitials(rawName: String): String? {
-    val parts = rawName.trim().split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
-    if (parts.isEmpty()) return null
-    return if (parts.size == 1) {
-        parts[0].take(2).uppercase()
-    } else {
-        "${parts.first().first()}${parts.last().first()}".uppercase()
-    }
-}
 
 @Composable
 internal fun ModernAuthInput(
@@ -408,9 +395,6 @@ internal fun PinEntryScaffold(
     topBar: (@Composable () -> Unit)?,
     profileCardName: String?,
     profileCardHandle: String?,
-    avatarInitials: String,
-    avatarBitmap: ImageBitmap?,
-    onPickAvatarPhoto: (() -> Unit)?,
     badgeIconName: String?,
     title: String,
     subtitle: String,
@@ -461,41 +445,30 @@ internal fun PinEntryScaffold(
                     border = BorderStroke(1.dp, profileBorderBrush),
                     shadowElevation = 2.dp
                 ) {
-                    Row(
-                        modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 7.dp, bottom = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        VynceAvatarBadge(
-                            initials = avatarInitials,
-                            avatarBitmap = avatarBitmap,
-                            size = 46.dp,
-                            cornerRadius = 16.dp,
-                            fontSize = 16.sp,
-                            showCameraBadge = onPickAvatarPhoto != null,
-                            onClick = onPickAvatarPhoto
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            if (!profileCardName.isNullOrBlank()) {
-                                Text(
-                                    text = profileCardName,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (!profileCardHandle.isNullOrBlank()) {
-                                Text(
-                                    text = profileCardHandle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        if (!profileCardName.isNullOrBlank()) {
+                            Text(
+                                text = profileCardName,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!profileCardHandle.isNullOrBlank()) {
+                            Text(
+                                text = profileCardHandle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

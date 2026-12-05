@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -51,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -60,8 +56,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.ProfileAvatarStore
-import com.example.data.rememberProfileAvatar
 import com.example.model.UserProfile
 import com.example.ui.components.MotionGraphicBackdrop
 import com.example.ui.components.vynceIcon
@@ -86,21 +80,9 @@ fun PinLockScreen(
     onVerifyUsername: suspend (String) -> Boolean,
     onResetPin: suspend (String, String) -> Boolean
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
-    val avatarBitmap = rememberProfileAvatar()
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                ProfileAvatarStore.saveFromUri(context, uri)
-            }
-        }
-    }
 
     var mode by remember { mutableStateOf(PinRecoveryStep.ENTER_PIN) }
     var enteredPin by remember { mutableStateOf("") }
@@ -222,13 +204,6 @@ fun PinLockScreen(
                         topBar = null,
                         profileCardName = profile.name.ifBlank { "Vynce Member" },
                         profileCardHandle = if (profile.username.isNotBlank()) "@${profile.username}" else null,
-                        avatarInitials = profile.initials,
-                        avatarBitmap = avatarBitmap,
-                        onPickAvatarPhoto = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
                         badgeIconName = null,
                         title = "Welcome back",
                         subtitle = "Enter your PIN to unlock your vault",
@@ -425,9 +400,6 @@ fun PinLockScreen(
                         },
                         profileCardName = profile.name.ifBlank { verifiedUsername },
                         profileCardHandle = "@$verifiedUsername",
-                        avatarInitials = profile.initials,
-                        avatarBitmap = avatarBitmap,
-                        onPickAvatarPhoto = null,
                         badgeIconName = if (isConfirm) "verified_user" else "key",
                         title = if (isConfirm) "Confirm new PIN" else "Choose a new PIN",
                         subtitle = if (isConfirm) {

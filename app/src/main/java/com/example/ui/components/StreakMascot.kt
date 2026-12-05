@@ -55,46 +55,65 @@ import kotlin.math.sin
 
 fun streakStageCode(days: Int, tier: StreakTier): String = when {
     days <= 0 -> "Lv0 · Percik Tidur"
-    tier == StreakTier.EMBER -> "Lv${days.coerceIn(1, 3)} · Percik Baru"
-    tier == StreakTier.BLAZE -> "Lv${(days + 1).coerceIn(4, 6)} · Api Muda"
-    tier == StreakTier.PLASMA -> "Lv${((days - 7) / 2 + 7).coerceIn(7, 9)} · Ksatria Api"
-    else -> "Lv10 · Raja Api"
+    tier == StreakTier.EMBER -> "Lv1 · Percik Baru"
+    tier == StreakTier.FLARE -> "Lv2 · Si Kilat"
+    tier == StreakTier.BLAZE -> "Lv3 · Blaze Muda"
+    tier == StreakTier.TORCH -> "Lv4 · Penjaga Obor"
+    tier == StreakTier.PLASMA -> "Lv5 · Ksatria"
+    tier == StreakTier.INFERNO -> "Lv6 · Sayap Inferno"
+    tier == StreakTier.OBSIDIAN -> "Lv7 · Raja Obsidian"
+    tier == StreakTier.AURORA -> "Lv8 · Roh Aurora"
+    tier == StreakTier.NOVA -> "Lv9 · Komandan Nova"
+    else -> "Lv10 · Kaisar Solaris"
 }
 
 fun streakMoodStatus(days: Int): String = when {
     days <= 0 -> "Menunggu catatan"
-    days in 1..2 -> "Baru menyala"
-    days in 3..6 -> "Semangat membara"
-    days in 7..13 -> "Fokus penuh"
-    days in 14..29 -> "Disiplin Sultan"
-    else -> "Legenda Abadi"
+    days == 1 -> "Baru menyala"
+    days == 2 -> "Makin lincah"
+    days in 3..4 -> "Semangat membara"
+    days in 5..6 -> "Siaga penuh"
+    days in 7..9 -> "Fokus penuh"
+    days in 10..13 -> "Menyala tinggi"
+    days in 14..20 -> "Disiplin Sultan"
+    days in 21..29 -> "Harmoni Abadi"
+    days in 30..44 -> "Bintang Penjaga"
+    else -> "Legenda Solaris"
 }
 
 fun streakMoodHeadline(days: Int): String = when {
     days <= 0 -> "Lagi ngantuk nih..."
-    days in 1..2 -> "Percik apimu mulai menyala!"
-    days in 3..6 -> "Yey, selamat! Sudah $days hari!"
-    days in 7..13 -> "Ksatria Api aktif $days hari!"
-    days in 14..29 -> "Raja Api menyala $days hari!"
-    else -> "Legenda Api Abadi $days hari!"
+    days == 1 -> "Streak pertamamu menyala!"
+    days == 2 -> "Si Kilat bangun di hari ke-2!"
+    days in 3..4 -> "Yey, selamat! Sudah $days hari!"
+    days in 5..6 -> "Penjaga Obor aktif $days hari!"
+    days in 7..9 -> "Ksatria aktif $days hari!"
+    days in 10..13 -> "Sayap Inferno terbang $days hari!"
+    days in 14..20 -> "Raja Obsidian bertakhta $days hari!"
+    days in 21..29 -> "Roh Aurora bersinar $days hari!"
+    days in 30..44 -> "Komandan Nova aktif $days hari!"
+    else -> "Legenda Solaris $days hari!"
 }
 
 fun streakMoodSubtitle(days: Int): String = when {
-    days <= 0 -> "Catat transaksi atau tabungan hari ini agar apimu bangun."
-    days in 1..2 -> "Bagus! Pertahankan catatan harianmu untuk menetas ke Api Muda."
-    days in 3..6 -> "Mantap! Apimu tumbuh makin ceria menuju tahap Ksatria Api di hari ke-7."
-    days in 7..13 -> "Konsisten banget! Tinggal sedikit lagi menuju mahkota Raja Api."
-    days in 14..29 -> "Luar biasa! Kamu sudah membangun kebiasaan finansial tingkat raja."
-    else -> "Terus menyala dengan energi biru murni tanpa putus!"
+    days <= 0 -> "Catat transaksi atau tabungan hari ini agar karakter streak bangun."
+    days == 1 -> "Bagus! Catat lagi besok untuk membuka karakter Si Kilat di hari ke-2."
+    days == 2 -> "Keren! Satu hari lagi menuju tahap Blaze Muda."
+    days in 3..6 -> "Mantap! Karaktermu makin tangguh menuju tahap Penjaga Obor & Ksatria."
+    days in 7..13 -> "Konsisten banget! Sayap Inferno & mahkota Raja menantimu."
+    days in 14..29 -> "Luar biasa! Kamu melampaui level Raja menuju Roh Aurora."
+    days in 30..44 -> "Tinggal satu langkah lagi menuju karakter tertinggi: Kaisar Solaris!"
+    else -> "Semua 10 karakter streak terbuka! Disiplin finansialmu tak tergoyahkan."
 }
 
 fun streakSpeechBubbleText(days: Int): String = when {
-    days <= 0 -> "Catat transaksimu hari ini yuk, biar apiku langsung menyala!"
-    days in 1..2 -> "Aku baru menetas nih! Catat aktivitas rutin biar aku cepat tumbuh."
+    days <= 0 -> "Catat transaksimu hari ini yuk, biar streak langsung menyala!"
+    days == 1 -> "Aku baru menetas nih! Catat rutin biar kita naik level cepat."
+    days == 2 -> "Hari ke-2! Kecepatanku nambah, jangan sampai streak terputus ya!"
     days in 3..6 -> "Yey! Sudah $days hari beruntun, semangatku lagi membara banget!"
-    days in 7..13 -> "Mode Ksatria aktif! Dompetmu terpantau makin rapi dan terkendali."
-    days in 14..29 -> "Mahkota Raja Api menyala! Disiplin keuanganmu patut diacungi jempol."
-    else -> "Sudah $days hari tanpa putus! Energi api biru kita tak tergoyahkan."
+    days in 7..13 -> "Mode tempur aktif! Dompetmu terpantau makin rapi dan terkendali."
+    days in 14..29 -> "Aura tingkat tinggi! Disiplin keuanganmu patut diacungi jempol."
+    else -> "Sudah $days hari tanpa putus! Energi streak kita sudah jadi legenda."
 }
 
 private val SPRITE_EMBER_AWAKE = arrayOf(
@@ -192,6 +211,126 @@ private val SPRITE_KING = arrayOf(
     "................"
 )
 
+// Lv2: Agile twin-ear spark cub (16x16)
+private val SPRITE_FLARE = arrayOf(
+    "..KK........KK..",
+    ".KMMK......KMMK.",
+    ".KMBMK....KMBMK.",
+    "..KBMKKKKKKMBK..",
+    "..KBBMMMMMMBBK..",
+    "..KBMCCCCCCMBK..",
+    "..KBLWCCCCWLBK..",
+    "..KBPCCCCCCPBK..",
+    "...KBBMMMMBBK...",
+    "..KKSSMMMMSSKK..",
+    "..KBBMMMMMMBBK..",
+    "...KBBMMMMBBK...",
+    "....KBBBBBBK....",
+    "....KBBKKBBK....",
+    ".....KK..KK.....",
+    "................"
+)
+
+// Lv4: Dual-horn torch guardian with bright scarf (16x16)
+private val SPRITE_TORCH = arrayOf(
+    "....KK....KK....",
+    "...KSSK..KSSK...",
+    "...KBMBKKBMBK...",
+    "..KBBMMMMMMBBK..",
+    "..KBBCCCCCCBBK..",
+    "..KBLWCCCCWLBK..",
+    "..KBPCCCCCCPBK..",
+    "..KKGGGGGGGGKK..",
+    ".KGGCCCCCCCCGGK.",
+    ".KMMBBMMMMBBMMK.",
+    "..KKBMMMMMMBKK..",
+    "...KBBCCCCBBK...",
+    "...KBBBBBBBBK...",
+    "....KBBKKBBK....",
+    "....KK....KK....",
+    "................"
+)
+
+// Lv6: Winged Inferno phoenix spirit (16x16)
+private val SPRITE_INFERNO = arrayOf(
+    "......KKKK......",
+    ".....KMMMMK.....",
+    "....KBMCCMBK....",
+    ".KK.KBBMMBBK.KK.",
+    "KMMKKBCCCCBKKMMK",
+    "KBMMBCCCCCCBMMBK",
+    "KBBMBLWCCWLBMBBK",
+    ".KBBMPCCCCPMBBK.",
+    "..KKBBCCCCBBKK..",
+    "...KBBMMMMBBK...",
+    "..KSBBMMMMBBSK..",
+    "...KBBMMMMBBK...",
+    "....KBBBBBBK....",
+    "...KKBBKKBBKK...",
+    "....KK....KK....",
+    "................"
+)
+
+// Lv8: Haloed Aurora crystal sage (16x16)
+private val SPRITE_AURORA = arrayOf(
+    "....KKKKKKKK....",
+    "...KGGGGGGGGK...",
+    "....KKKKKKKK....",
+    ".....KMMMMK.....",
+    "....KBMCCMBK....",
+    "...KBBCCCCBBK...",
+    "...KBLWCCWLBK...",
+    "...KBPCCCCPBK...",
+    "..KSSCCCCCCSSK..",
+    "..KMBBMMMMBBMK..",
+    "..KSSMMMMMMSSK..",
+    "...KKBMMMMBKK...",
+    "....KBBCCBBK....",
+    "....KBBKKBBK....",
+    ".....KK..KK.....",
+    "................"
+)
+
+// Lv9: Star-crested Nova commander with cape (16x16)
+private val SPRITE_NOVA = arrayOf(
+    ".......KK.......",
+    "......KGGK......",
+    "....KKGGGGKK....",
+    "...KMBMMMMBMK...",
+    "..KBBCCCCCCBBK..",
+    "..KBLWCCCCWLBK..",
+    "..KBBCCCCCCBBK..",
+    ".KKGGBBMMBBGGKK.",
+    "KSSBBCCCCCCBBSSK",
+    "KSSBBMMMMMMBBSSK",
+    "KSSKBBMMMMBBKSSK",
+    ".KK.KBBCCBBK.KK.",
+    "....KBBBBBBK....",
+    "....KBBKKBBK....",
+    "....KKK..KKK....",
+    "................"
+)
+
+// Lv10: Triple-crowned Solaris emperor with radiant wings (16x16)
+private val SPRITE_SOLARIS = arrayOf(
+    "..KK...KK...KK..",
+    "..KGK.KGGK.KGK..",
+    "..KGGGGGGGGGGK..",
+    ".KKMMBMMMMBMMKK.",
+    "KGGKBCCCCCCBKGGK",
+    "KGMKBLWCCWLBKMGK",
+    "KBBKBPCCCCPBKBBK",
+    ".KKGGCCCCCCGGKK.",
+    ".KSSCCCCCCCCSSK.",
+    ".KMSSMMMMMMSSMK.",
+    "..KKBBCCCCBBKK..",
+    "...KBBBBBBBBK...",
+    "...KBBMMMMBBK...",
+    "...KKBBKKBBKK...",
+    "....KKK..KKK....",
+    "................"
+)
+
 @Composable
 fun StreakFlameCharacter(
     days: Int,
@@ -244,12 +383,18 @@ fun StreakFlameCharacter(
     val sprite = when {
         isSleeping -> SPRITE_EMBER_SLEEP
         tier == StreakTier.EMBER -> SPRITE_EMBER_AWAKE
+        tier == StreakTier.FLARE -> SPRITE_FLARE
         tier == StreakTier.BLAZE -> SPRITE_BLAZE
+        tier == StreakTier.TORCH -> SPRITE_TORCH
         tier == StreakTier.PLASMA -> SPRITE_KNIGHT
-        else -> SPRITE_KING
+        tier == StreakTier.INFERNO -> SPRITE_INFERNO
+        tier == StreakTier.OBSIDIAN -> SPRITE_KING
+        tier == StreakTier.AURORA -> SPRITE_AURORA
+        tier == StreakTier.NOVA -> SPRITE_NOVA
+        else -> SPRITE_SOLARIS
     }
 
-    // Flame palette anchored to Vynce blue & ember warmth
+    // Distinct 10-tier palette anchored to Vynce azure, ember warmth, and astral accents
     val (flameDark, flameMain, flameCore, sparkColor, crownColor) = when {
         silhouette -> listOf(
             Color(0xFF474D58),
@@ -272,12 +417,26 @@ fun StreakFlameCharacter(
             Color(0xFF60A5FA),
             Color(0xFFFACC15)
         )
+        tier == StreakTier.FLARE -> listOf(
+            Color(0xFF0284C7),
+            Color(0xFF38BDF8),
+            Color(0xFFECFEFF),
+            Color(0xFFF59E0B),
+            Color(0xFFFDE047)
+        )
         tier == StreakTier.BLAZE -> listOf(
             Color(0xFFDC2626),
             Color(0xFFFB923C),
             Color(0xFFFEF3C7),
             Color(0xFF60A5FA),
             Color(0xFFFACC15)
+        )
+        tier == StreakTier.TORCH -> listOf(
+            Color(0xFFB45309),
+            Color(0xFFF59E0B),
+            Color(0xFFFEF9C3),
+            Color(0xFF38BDF8),
+            Color(0xFFEF4444)
         )
         tier == StreakTier.PLASMA -> listOf(
             Color(0xFF1E40AF),
@@ -286,6 +445,13 @@ fun StreakFlameCharacter(
             Color(0xFF7DD3FC),
             Color(0xFF38BDF8)
         )
+        tier == StreakTier.INFERNO -> listOf(
+            Color(0xFF9D174D),
+            Color(0xFFEC4899),
+            Color(0xFFFCE7F3),
+            Color(0xFFFB923C),
+            Color(0xFFFACC15)
+        )
         tier == StreakTier.OBSIDIAN -> listOf(
             Color(0xFF1E293B),
             Color(0xFF3B82F6),
@@ -293,11 +459,25 @@ fun StreakFlameCharacter(
             Color(0xFF60A5FA),
             Color(0xFFFACC15)
         )
-        else -> listOf(
+        tier == StreakTier.AURORA -> listOf(
+            Color(0xFF0F766E),
+            Color(0xFF2DD4BF),
+            Color(0xFFCCFBF1),
+            Color(0xFFA78BFA),
+            Color(0xFF5EEAD4)
+        )
+        tier == StreakTier.NOVA -> listOf(
+            Color(0xFF4338CA),
+            Color(0xFF818CF8),
+            Color(0xFFF8FAFC),
             Color(0xFF38BDF8),
-            Color(0xFFBAE6FD),
+            Color(0xFFFDE047)
+        )
+        else -> listOf(
+            Color(0xFF1597FF),
+            Color(0xFF60C3FF),
             Color(0xFFFFFFFF),
-            Color(0xFF7DD3FC),
+            Color(0xFFFACC15),
             Color(0xFFFDE047)
         )
     }
@@ -474,7 +654,7 @@ fun StreakCelebrationPopup(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = "Lihat level api",
+                                text = "Lihat level streak",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

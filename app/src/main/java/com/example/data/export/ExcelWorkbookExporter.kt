@@ -98,7 +98,7 @@ object ExcelWorkbookExporter {
                         CellValue.Text(tx.title),
                         CellValue.Text(tx.subtitle),
                         CellValue.Number(round2(tx.amount)),
-                        CellValue.Text(tx.category.displayName),
+                        CellValue.Text(tx.effectiveCategoryName),
                         CellValue.Text(tx.timestamp)
                     )
                 )

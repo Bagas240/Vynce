@@ -51,7 +51,7 @@ fun WalletScreen(
     uiState: VynceUiState,
     widthSizeClass: WindowWidthSizeClass,
     onOpenQuickAdd: (TransactionKind, String) -> Unit,
-    onAddWalletCard: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String) -> Unit,
+    onAddWalletCard: (WalletItemType, String, String, Double, String, CardColorKey, String, AllocationGroup, String, String, String) -> Unit,
     onUpdateCardArtwork: (String, String) -> Unit,
     onOpenNfcScan: () -> Unit,
     onSelectPrimaryCurrency: (CurrencyCode) -> Unit,
@@ -396,8 +396,8 @@ fun WalletScreen(
             primaryCurrency = uiState.settings.primaryCurrency,
             onSelectPrimaryCurrency = onSelectPrimaryCurrency,
             onDismiss = { addModalOpen = false },
-            onCreate = { type, category, title, balance, number, color, icon, group, currency, customImagePath ->
-                onAddWalletCard(type, category, title, balance, number, color, icon, group, currency, customImagePath)
+            onCreate = { type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex ->
+                onAddWalletCard(type, category, title, balance, number, color, icon, group, currency, customImagePath, customColorHex)
                 addModalOpen = false
             }
         )

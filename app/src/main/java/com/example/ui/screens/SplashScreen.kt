@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.KineticVynceEmblem
 import com.example.ui.components.MotionGraphicBackdrop
-import com.example.ui.components.VynceMint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -97,11 +96,11 @@ fun SplashScreen() {
                         Text(
                             text = ch,
                             style = MaterialTheme.typography.displayLarge.copy(
-                                fontSize = 42.sp,
+                                fontSize = 44.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.5).sp
                             ),
-                            color = if (idx == 0) VynceMint else Color.White,
+                            color = Color.White,
                             modifier = Modifier.graphicsLayer {
                                 val t = letterProgress[idx].value
                                 alpha = t.coerceIn(0f, 1f)
@@ -116,7 +115,7 @@ fun SplashScreen() {
                 Text(
                     text = "Personal wealth, simplified.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFF9CB4CE),
+                    color = Color(0xFFE6F4FF),
                     modifier = Modifier.graphicsLayer {
                         val t = taglineProgress.value
                         alpha = t.coerceIn(0f, 1f)
