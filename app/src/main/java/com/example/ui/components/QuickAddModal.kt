@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -10,14 +14,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -34,17 +40,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.example.data.receipt.ReceiptScanResult
+import com.example.data.receipt.ReceiptScanner
 import com.example.model.CurrencyCode
 import com.example.model.CustomCategory
 import com.example.model.SpendingCategory
@@ -53,7 +67,11 @@ import com.example.model.WalletCard
 import com.example.model.parseMoneyInput
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
-import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.roundToLong
 
 private val TRANSACTION_KIND_OPTIONS = listOf(
     TransactionKind.INCOME to "Income",
@@ -69,13 +87,18 @@ fun QuickAddModal(
     cards: List<WalletCard>,
     customCategories: List<CustomCategory> = emptyList(),
     primaryCurrency: CurrencyCode = CurrencyCode.IDR,
+    autoRecordReceiptScan: Boolean = true,
     onDismiss: () -> Unit,
     onAddCustomCategory: (TransactionKind, String) -> Unit = { _, _ -> },
     onDeleteCustomCategory: (String) -> Unit = {},
     onSave: (TransactionKind, Double, String, SpendingCategory, String, String?) -> Unit,
+    onShowToast: (String) -> Unit = {},
     onNavigateToWallet: () -> Unit = {}
 ) {
     if (!open) return
+
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     var kind by remember(open, initialKind) { mutableStateOf(initialKind) }
     var amountText by remember(open) { mutableStateOf("") }
@@ -93,9 +116,118 @@ fun QuickAddModal(
     var addingCustomCategory by remember(open) { mutableStateOf(false) }
     var newCategoryInput by remember(open) { mutableStateOf("") }
 
+    var isScanningReceipt by remember(open) { mutableStateOf(false) }
+    var scanStatusMessage by remember(open) { mutableStateOf<String?>(null) }
+    var scanStatusIsError by remember(open) { mutableStateOf(false) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    DisposableEffect(open) {
+        onDispose {
+            ReceiptScanner.cleanupStaleTempFiles(context)
+        }
+    }
+
     LaunchedEffect(open, cards) {
         if (open && cards.isNotEmpty() && cards.none { it.id == cardId }) {
             cardId = cards.first().id
+        }
+    }
+
+    fun handleReceiptUri(uri: Uri, tempFile: File? = null) {
+        if (isScanningReceipt) {
+            tempFile?.let { runCatching { it.delete() } }
+            return
+        }
+        isScanningReceipt = true
+        scanStatusMessage = null
+        scanStatusIsError = false
+        coroutineScope.launch {
+            try {
+                when (
+                    val result = ReceiptScanner.scanFromUri(
+                        context = context,
+                        uri = uri,
+                        cards = cards,
+                        customCategories = customCategories,
+                        primaryCurrency = primaryCurrency,
+                        fallbackCardId = cardId.ifEmpty { cards.firstOrNull()?.id }
+                    )
+                ) {
+                    is ReceiptScanResult.Error -> {
+                        scanStatusIsError = true
+                        scanStatusMessage = result.message
+                    }
+                    is ReceiptScanResult.Success -> {
+                        val parsed = result.receipt
+                        kind = parsed.kind
+                        titleText = parsed.title
+                        category = parsed.category
+                        selectedCustomCategory = parsed.customCategoryName
+                        addingCustomCategory = false
+                        val targetCardId = parsed.suggestedCardId
+                            ?: cardId.ifEmpty { cards.firstOrNull()?.id ?: "" }
+                        if (targetCardId.isNotEmpty()) {
+                            cardId = targetCardId
+                        }
+
+                        if (parsed.amountPrimary > 0.0) {
+                            amountText = if (primaryCurrency == CurrencyCode.IDR) {
+                                parsed.amountPrimary.roundToLong().toString()
+                            } else {
+                                String.format(Locale.US, "%.2f", parsed.amountPrimary)
+                            }
+                        }
+
+                        if (autoRecordReceiptScan && parsed.amountUsdBase > 0.0 && targetCardId.isNotEmpty()) {
+                            onSave(
+                                parsed.kind,
+                                parsed.amountUsdBase,
+                                parsed.title,
+                                parsed.category,
+                                targetCardId,
+                                parsed.customCategoryName
+                            )
+                            val kindTag = if (parsed.kind == TransactionKind.INCOME) "+" else "-"
+                            val formattedVal = formatReceiptPreviewAmount(parsed.amountPrimary, primaryCurrency)
+                            val catLabel = parsed.customCategoryName ?: parsed.category.displayName
+                            onShowToast("Struk tercatat: ${parsed.title} ($kindTag$formattedVal · $catLabel)")
+                            onDismiss()
+                        } else if (parsed.amountUsdBase <= 0.0) {
+                            scanStatusIsError = false
+                            scanStatusMessage =
+                                "Keterangan terbaca (${parsed.title}), tetapi nominal total belum jelas. Lengkapi nominal lalu simpan."
+                        } else {
+                            scanStatusIsError = false
+                            val catLabel = parsed.customCategoryName ?: parsed.category.displayName
+                            scanStatusMessage = "Detail struk terisi otomatis ($catLabel). Periksa lalu ketuk Save entry."
+                        }
+                    }
+                }
+            } finally {
+                tempFile?.let { runCatching { it.delete() } }
+                isScanningReceipt = false
+            }
+        }
+    }
+
+    val receiptGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            handleReceiptUri(uri)
+        }
+    }
+
+    val receiptCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { saved ->
+        val path = pendingCameraFilePath
+        pendingCameraFilePath = null
+        val file = path?.let(::File)
+        if (saved && file != null && file.exists() && file.length() > 0L) {
+            handleReceiptUri(Uri.fromFile(file), file)
+        } else {
+            file?.let { runCatching { it.delete() } }
         }
     }
 
@@ -205,6 +337,201 @@ fun QuickAddModal(
                     modifier = Modifier.testTag("quick_add_open_wallet_button")
                 )
             } else {
+                VynceSurfaceCard(
+                    containerColor = VynceTheme.colors.surfaceContainerLow,
+                    cornerRadius = 16,
+                    modifier = Modifier.testTag("quick_add_receipt_scan_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = vynceIcon("receipt_long"),
+                                        contentDescription = "Scan struk",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Scan struk transaksi",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (autoRecordReceiptScan) {
+                                        "Otomatis baca isi & langsung catat"
+                                    } else {
+                                        "Isi form otomatis untuk ditinjau dulu"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (!isScanningReceipt) {
+                                        runCatching {
+                                            val tempFile = ReceiptScanner.createTempCaptureFile(context)
+                                            pendingCameraFilePath?.let { oldPath ->
+                                                runCatching { File(oldPath).delete() }
+                                            }
+                                            pendingCameraFilePath = tempFile.absolutePath
+                                            val captureUri = FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.fileprovider",
+                                                tempFile
+                                            )
+                                            receiptCameraLauncher.launch(captureUri)
+                                        }.onFailure {
+                                            pendingCameraFilePath?.let { oldPath ->
+                                                runCatching { File(oldPath).delete() }
+                                            }
+                                            pendingCameraFilePath = null
+                                            scanStatusIsError = true
+                                            scanStatusMessage =
+                                                "Kamera tidak tersedia. Gunakan Pilih Gambar struk."
+                                        }
+                                    }
+                                },
+                                enabled = !isScanningReceipt,
+                                shape = RoundedCornerShape(12.dp),
+                                color = VynceTheme.colors.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("quick_add_receipt_camera_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = vynceIcon("photo_camera"),
+                                        contentDescription = "Foto Struk",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Foto Struk",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 6.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    if (!isScanningReceipt) {
+                                        receiptGalleryLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                },
+                                enabled = !isScanningReceipt,
+                                shape = RoundedCornerShape(12.dp),
+                                color = VynceTheme.colors.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("quick_add_receipt_gallery_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = vynceIcon("image"),
+                                        contentDescription = "Pilih Gambar",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Pilih Gambar",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isScanningReceipt) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = "Membaca detail struk secara offline...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        if (!scanStatusMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (scanStatusIsError) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = scanStatusMessage!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (scanStatusIsError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -512,4 +839,18 @@ fun QuickAddModal(
             }
         }
     }
+}
+
+private fun formatReceiptPreviewAmount(amount: Double, currency: CurrencyCode): String {
+    val formatter = NumberFormat.getNumberInstance(Locale.US).apply {
+        if (currency == CurrencyCode.IDR) {
+            minimumFractionDigits = 0
+            maximumFractionDigits = 0
+        } else {
+            minimumFractionDigits = 2
+            maximumFractionDigits = 2
+        }
+    }
+    val formatted = formatter.format(amount)
+    return "${currency.symbol}$formatted"
 }

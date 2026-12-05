@@ -62,7 +62,8 @@ object VynceDefaults {
         hapticFeedback = true,
         autoCheckUpdates = true,
         githubRepo = AppSettings.DEFAULT_GITHUB_REPO,
-        lastUpdateCheckMs = 0L
+        lastUpdateCheckMs = 0L,
+        autoRecordReceiptScan = true
     )
 
     val initialNotifications: List<NotificationItem> = emptyList()

@@ -159,7 +159,8 @@ data class AppSettingsEntity(
     val hapticFeedback: Boolean,
     val autoCheckUpdates: Boolean = true,
     val githubRepo: String = AppSettings.DEFAULT_GITHUB_REPO,
-    val lastUpdateCheckMs: Long = 0L
+    val lastUpdateCheckMs: Long = 0L,
+    val autoRecordReceiptScan: Boolean = true
 )
 
 fun WalletCardEntity.toDomain(): WalletCard {
@@ -383,7 +384,8 @@ fun AppSettingsEntity.toDomain() = AppSettings(
     githubRepo = githubRepo.takeIf {
         it.isNotBlank() && !it.equals("Bagas240/hhhhhhhhhhhhhhh", ignoreCase = true)
     } ?: AppSettings.DEFAULT_GITHUB_REPO,
-    lastUpdateCheckMs = lastUpdateCheckMs
+    lastUpdateCheckMs = lastUpdateCheckMs,
+    autoRecordReceiptScan = autoRecordReceiptScan
 )
 
 fun AppSettings.toEntity() = AppSettingsEntity(
@@ -397,5 +399,6 @@ fun AppSettings.toEntity() = AppSettingsEntity(
     hapticFeedback = hapticFeedback,
     autoCheckUpdates = autoCheckUpdates,
     githubRepo = githubRepo,
-    lastUpdateCheckMs = lastUpdateCheckMs
+    lastUpdateCheckMs = lastUpdateCheckMs,
+    autoRecordReceiptScan = autoRecordReceiptScan
 )

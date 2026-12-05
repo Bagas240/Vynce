@@ -159,6 +159,11 @@ object ProfileAvatarStore {
         }
     }
 
+    fun evictMemoryCache() {
+        _avatarBitmap.value = null
+        initialized = false
+    }
+
     internal fun computeCropBounds(
         imageWidth: Int,
         imageHeight: Int,
@@ -310,8 +315,10 @@ object ProfileAvatarStore {
 fun rememberProfileAvatar(): ImageBitmap? {
     val appContext = LocalContext.current.applicationContext
     val avatar by ProfileAvatarStore.avatarBitmap.collectAsStateWithLifecycle()
-    LaunchedEffect(appContext) {
-        ProfileAvatarStore.ensureLoaded(appContext)
+    LaunchedEffect(appContext, avatar == null) {
+        if (avatar == null) {
+            ProfileAvatarStore.ensureLoaded(appContext)
+        }
     }
     return avatar
 }

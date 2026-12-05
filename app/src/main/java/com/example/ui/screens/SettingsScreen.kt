@@ -108,6 +108,7 @@ fun SettingsScreen(
     onToggleWeeklyDigest: () -> Unit,
     onToggleDebtSavingsReminders: () -> Unit,
     onToggleHapticFeedback: () -> Unit,
+    onToggleAutoRecordReceiptScan: () -> Unit,
     onSetAutoCheckUpdates: (Boolean) -> Unit,
     onSetGithubRepo: (String) -> Unit,
     onCheckUpdatesManual: () -> Unit,
@@ -356,7 +357,8 @@ fun SettingsScreen(
                         AppCustomizationSection(
                             uiState = uiState,
                             onSelectTheme = onSelectTheme,
-                            onToggleHaptics = onToggleHapticFeedback
+                            onToggleHaptics = onToggleHapticFeedback,
+                            onToggleAutoRecordReceiptScan = onToggleAutoRecordReceiptScan
                         )
                     }
                 }
@@ -387,7 +389,8 @@ fun SettingsScreen(
                 AppCustomizationSection(
                     uiState = uiState,
                     onSelectTheme = onSelectTheme,
-                    onToggleHaptics = onToggleHapticFeedback
+                    onToggleHaptics = onToggleHapticFeedback,
+                    onToggleAutoRecordReceiptScan = onToggleAutoRecordReceiptScan
                 )
             }
             item {
@@ -680,7 +683,8 @@ private fun DataPrivacySection(
 private fun AppCustomizationSection(
     uiState: VynceUiState,
     onSelectTheme: (ThemeMode) -> Unit,
-    onToggleHaptics: () -> Unit
+    onToggleHaptics: () -> Unit,
+    onToggleAutoRecordReceiptScan: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -757,6 +761,15 @@ private fun AppCustomizationSection(
                 checked = uiState.settings.hapticFeedback,
                 onToggle = onToggleHaptics,
                 tag = "settings_switch_haptics"
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsToggleRow(
+                icon = "receipt_long",
+                title = "Scan struk otomatis",
+                subtitle = "Langsung catat transaksi setelah struk dipindai",
+                checked = uiState.settings.autoRecordReceiptScan,
+                onToggle = onToggleAutoRecordReceiptScan,
+                tag = "settings_switch_auto_receipt_scan"
             )
         }
     }

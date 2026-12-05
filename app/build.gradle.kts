@@ -13,8 +13,8 @@ android {
         applicationId = "com.aistudio.vorolet.kxmpzq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.1.1.5"
+        versionCode = 7
+        versionName = "1.1.1.6"
     }
 
     signingConfigs {
@@ -69,6 +69,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.mlkit.text.recognition)
 
     testImplementation("junit:junit:4.13.2")
     debugImplementation(libs.androidx.ui.tooling)

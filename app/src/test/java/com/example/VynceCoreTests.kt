@@ -421,6 +421,7 @@ class VynceCoreTests {
     @Test
     fun defaultsIncludeIdrCurrencyAndSingleEmoneyCard() {
         assertEquals(CurrencyCode.IDR, VynceDefaults.initialSettings.primaryCurrency)
+        assertTrue(VynceDefaults.initialSettings.autoRecordReceiptScan)
         assertEquals(1, VynceDefaults.initialCards.size)
         val defaultCard = VynceDefaults.initialCards.first()
         assertEquals(VynceDefaults.DEFAULT_EMONEY_CARD_ID, defaultCard.id)
@@ -943,5 +944,119 @@ class VynceCoreTests {
         )
         assertEquals(150.0, state.netWorthUSD, 0.0001)
         assertEquals(1, state.unreadCount)
+    }
+
+    @Test
+    fun receiptParserClustersSplitColumnsAndClassifiesExpenseVsIncome() {
+        val cards = listOf(
+            WalletCard(
+                id = "bca_1",
+                type = WalletItemType.CARD,
+                category = "Bank",
+                title = "BCA Debit",
+                currency = "IDR",
+                balance = 100.0,
+                number = "4242",
+                change = "",
+                color = CardColorKey.CARD_MINT,
+                icon = "credit_card",
+                frozen = false,
+                allocationGroup = AllocationGroup.CASH
+            ),
+            WalletCard(
+                id = "cash_1",
+                type = WalletItemType.ASSET,
+                category = "Cash",
+                title = "Dompet Tunai",
+                currency = "IDR",
+                balance = 50.0,
+                number = "Cash",
+                change = "",
+                color = CardColorKey.CARD_FOREST,
+                icon = "payments",
+                frozen = false,
+                allocationGroup = AllocationGroup.CASH
+            )
+        )
+
+        // Two-column supermarket receipt where left labels and right prices are separate OCR blocks
+        val groceryBoxes = listOf(
+            com.example.data.receipt.ReceiptOcrLine("ALFAMART KEMANG", left = 40, top = 20, right = 320, bottom = 52),
+            com.example.data.receipt.ReceiptOcrLine("TELP 081234567890", left = 40, top = 60, right = 300, bottom = 84),
+            com.example.data.receipt.ReceiptOcrLine("05/12/2026 14:22", left = 40, top = 92, right = 260, bottom = 114),
+            com.example.data.receipt.ReceiptOcrLine("Susu UHT 1L", left = 20, top = 140, right = 200, bottom = 166),
+            com.example.data.receipt.ReceiptOcrLine("24.500", left = 320, top = 142, right = 420, bottom = 168),
+            com.example.data.receipt.ReceiptOcrLine("Roti Tawar", left = 20, top = 178, right = 180, bottom = 204),
+            com.example.data.receipt.ReceiptOcrLine("18.000", left = 320, top = 179, right = 420, bottom = 205),
+            com.example.data.receipt.ReceiptOcrLine("SUBTOTAL", left = 20, top = 220, right = 160, bottom = 246),
+            com.example.data.receipt.ReceiptOcrLine("42.500", left = 320, top = 221, right = 420, bottom = 247),
+            com.example.data.receipt.ReceiptOcrLine("GRAND TOTAL", left = 20, top = 258, right = 190, bottom = 286),
+            com.example.data.receipt.ReceiptOcrLine("Rp 42.500", left = 300, top = 260, right = 430, bottom = 288),
+            com.example.data.receipt.ReceiptOcrLine("TUNAI", left = 20, top = 298, right = 120, bottom = 324),
+            com.example.data.receipt.ReceiptOcrLine("Rp 100.000", left = 300, top = 299, right = 430, bottom = 325),
+            com.example.data.receipt.ReceiptOcrLine("KEMBALI", left = 20, top = 336, right = 140, bottom = 362),
+            com.example.data.receipt.ReceiptOcrLine("Rp 57.500", left = 300, top = 337, right = 430, bottom = 363)
+        )
+
+        val groceryParsed = com.example.data.receipt.ReceiptParser.parse(
+            lines = groceryBoxes,
+            cards = cards,
+            customCategories = emptyList(),
+            primaryCurrency = CurrencyCode.IDR,
+            fallbackCardId = "bca_1"
+        )
+        assertEquals(TransactionKind.EXPENSE, groceryParsed.kind)
+        assertEquals(42_500.0, groceryParsed.amountPrimary, 1.0)
+        assertEquals(SpendingCategory.GROCERIES_DINING, groceryParsed.category)
+        assertEquals("cash_1", groceryParsed.suggestedCardId)
+        assertTrue(groceryParsed.title.startsWith("Alfamart"))
+        assertTrue(groceryParsed.title.contains("Susu Uht 1l", ignoreCase = true))
+
+        // Incoming transfer slip (INCOME) + BCA card matching + custom category match
+        val customCats = listOf(
+            CustomCategory(id = "cc1", kind = TransactionKind.INCOME, name = "Freelance"),
+            CustomCategory(id = "cc2", kind = TransactionKind.EXPENSE, name = "Ngopi")
+        )
+        val transferSlip = """
+            BUKTI TRANSFER MASUK BERHASIL
+            Bank BCA
+            Proyek Freelance UI Mobile
+            Nominal Transfer
+            Rp 1.500.000
+            Terima kasih telah bertransaksi
+        """.trimIndent()
+        val incomeParsed = com.example.data.receipt.ReceiptParser.parseFromPlainText(
+            rawText = transferSlip,
+            cards = cards,
+            customCategories = customCats,
+            primaryCurrency = CurrencyCode.IDR,
+            fallbackCardId = "cash_1"
+        )
+        assertEquals(TransactionKind.INCOME, incomeParsed.kind)
+        assertEquals(1_500_000.0, incomeParsed.amountPrimary, 1.0)
+        assertEquals(SpendingCategory.SALARY_TRANSFERS, incomeParsed.category)
+        assertEquals("Freelance", incomeParsed.customCategoryName)
+        assertEquals("bca_1", incomeParsed.suggestedCardId)
+
+        // Cafe receipt with USD pricing converts to primary IDR cleanly
+        val usdCafeReceipt = """
+            STARBUCKS COFFEE
+            Iced Caramel Latte $6.50
+            Croissant $4.00
+            Total Due: $10.50
+            Thank you!
+        """.trimIndent()
+        val cafeParsed = com.example.data.receipt.ReceiptParser.parseFromPlainText(
+            rawText = usdCafeReceipt,
+            cards = cards,
+            customCategories = customCats,
+            primaryCurrency = CurrencyCode.IDR,
+            fallbackCardId = "bca_1"
+        )
+        assertEquals(TransactionKind.EXPENSE, cafeParsed.kind)
+        assertEquals(CurrencyCode.USD, cafeParsed.detectedCurrency)
+        assertEquals(10.50, cafeParsed.amountUsdBase, 0.001)
+        assertEquals(SpendingCategory.COFFEE_LEISURE, cafeParsed.category)
+        assertEquals("Starbucks", cafeParsed.merchantName)
     }
 }

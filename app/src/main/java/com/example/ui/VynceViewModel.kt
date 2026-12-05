@@ -980,6 +980,12 @@ class VynceViewModel(
         }
     }
 
+    fun toggleAutoRecordReceiptScan() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(autoRecordReceiptScan = !it.autoRecordReceiptScan) }
+        }
+    }
+
     fun markAllNotificationsRead() {
         viewModelScope.launch {
             repository.markAllNotificationsRead()

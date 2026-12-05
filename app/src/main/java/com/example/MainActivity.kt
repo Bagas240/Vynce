@@ -351,6 +351,7 @@ private fun AuthenticatedAppContent(
                         onToggleWeeklyDigest = viewModel::toggleWeeklyDigest,
                         onToggleDebtSavingsReminders = viewModel::toggleDebtSavingsReminders,
                         onToggleHapticFeedback = viewModel::toggleHapticFeedback,
+                        onToggleAutoRecordReceiptScan = viewModel::toggleAutoRecordReceiptScan,
                         onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                         onSetGithubRepo = viewModel::setGithubRepo,
                         onCheckUpdatesManual = viewModel::checkForUpdatesManual,
@@ -413,10 +414,12 @@ private fun AuthenticatedAppContent(
         cards = uiState.cards,
         customCategories = uiState.customCategories,
         primaryCurrency = uiState.settings.primaryCurrency,
+        autoRecordReceiptScan = uiState.settings.autoRecordReceiptScan,
         onDismiss = viewModel::closeQuickAdd,
         onAddCustomCategory = viewModel::addCustomCategory,
         onDeleteCustomCategory = viewModel::deleteCustomCategory,
         onSave = viewModel::addTransaction,
+        onShowToast = viewModel::showToast,
         onNavigateToWallet = { viewModel.setActivePage(PageId.WALLET) }
     )
 

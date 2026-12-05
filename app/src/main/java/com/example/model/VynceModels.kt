@@ -308,7 +308,8 @@ data class AppSettings(
     val hapticFeedback: Boolean,
     val autoCheckUpdates: Boolean = true,
     val githubRepo: String = DEFAULT_GITHUB_REPO,
-    val lastUpdateCheckMs: Long = 0L
+    val lastUpdateCheckMs: Long = 0L,
+    val autoRecordReceiptScan: Boolean = true
 ) {
     companion object {
         const val DEFAULT_GITHUB_REPO = "Bagas240/Vynce"

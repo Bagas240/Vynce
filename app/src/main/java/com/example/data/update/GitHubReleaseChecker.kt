@@ -82,6 +82,10 @@ object GitHubReleaseChecker {
 
     private val etagResponseCache = ConcurrentHashMap<String, CachedHttpEntry>()
 
+    fun clearHttpCache() {
+        etagResponseCache.clear()
+    }
+
     const val CHECK_INTERVAL_MS: Long = 5L * 60L * 1000L // 5 minutes between background foreground checks
 
     fun cleanRepoSlug(raw: String): String {
