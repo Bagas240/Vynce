@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.CustomCategory
 import com.example.model.DebtKind
 import com.example.model.DebtRecord
 import com.example.model.DebtStatus
@@ -174,7 +175,8 @@ object AnalyticsCalculator {
         debts: List<DebtRecord>,
         period: AnalyticsViewKey,
         nowMs: Long = System.currentTimeMillis(),
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        customCategories: List<CustomCategory> = emptyList()
     ): AnalyticsComputedData {
         var expenseCount = 0
         var incomeCount = 0
@@ -314,8 +316,8 @@ object AnalyticsCalculator {
             }
         }
 
-        val expenseCategories = buildCategoryRows(expenseByCat, totalSpent)
-        val incomeCategories = buildCategoryRows(incomeByCat, totalInflow)
+        val expenseCategories = buildCategoryRows(expenseByCat, totalSpent, customCategories)
+        val incomeCategories = buildCategoryRows(incomeByCat, totalInflow, customCategories)
 
         val walletFlows = cards.map { card ->
             val out = cardOutflow[card.id] ?: 0.0
@@ -374,7 +376,8 @@ object AnalyticsCalculator {
 
     private fun buildCategoryRows(
         source: Map<String, Pair<Double, Int>>,
-        total: Double
+        total: Double,
+        customCategories: List<CustomCategory>
     ): List<CategoryBreakdownRow> {
         val denom = total.takeIf { it > 0.0 } ?: 1.0
         return source.entries
@@ -386,7 +389,7 @@ object AnalyticsCalculator {
                 CategoryBreakdownRow(
                     key = name,
                     displayName = name,
-                    icon = categoryIconForName(name),
+                    icon = categoryIconForName(name, customCategories),
                     colorIndex = idx,
                     amount = amount,
                     txCount = count,
@@ -395,17 +398,20 @@ object AnalyticsCalculator {
             }
     }
 
-    private fun categoryIconForName(name: String): String {
-        return when (name) {
-            SpendingCategory.HOUSING_UTILITIES.displayName -> "home_work"
-            SpendingCategory.GROCERIES_DINING.displayName -> "shopping_bag"
-            SpendingCategory.TRAVEL_TRANSIT.displayName -> "train"
-            SpendingCategory.SUBSCRIPTIONS.displayName -> "credit_card"
-            SpendingCategory.COFFEE_LEISURE.displayName -> "local_cafe"
-            SpendingCategory.SALARY_TRANSFERS.displayName -> "arrow_downward"
-            SpendingCategory.DIVIDENDS.displayName -> "trending_up"
-            else -> "label"
-        }
+    private fun categoryIconForName(
+        name: String,
+        customCategories: List<CustomCategory>
+    ): String {
+        val customIcon = customCategories
+            .firstOrNull { it.name.equals(name, ignoreCase = true) }
+            ?.icon
+            ?.takeIf { it.isNotBlank() }
+        if (customIcon != null) return customIcon
+
+        return SpendingCategory.entries
+            .firstOrNull { it.displayName == name }
+            ?.defaultIconName()
+            ?: "label"
     }
 }
 

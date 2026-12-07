@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.VynceRepository
 import com.example.model.StreakTier
 import com.example.ui.theme.VynceTheme
 
@@ -68,19 +69,28 @@ private val FLAME_EVOLUTION_STAGES = listOf(
 fun StreakModal(
     open: Boolean,
     streakDays: Int,
+    lastActiveDate: String = "",
+    lastStreakTxAtMillis: Long = 0L,
     onDismiss: () -> Unit
 ) {
     if (!open) return
-    val currentTier = StreakTier.fromDays(streakDays)
-    val currentStageIndex = FLAME_EVOLUTION_STAGES.indexOfLast { streakDays >= it.minDays }
-    val nextStageIdx = FLAME_EVOLUTION_STAGES.indexOfFirst { it.minDays > streakDays }
+    val checkResult = VynceRepository.evaluateStreakOnCheck(
+        streakDays = streakDays,
+        lastActiveDate = lastActiveDate,
+        lastStreakTxAtMillis = lastStreakTxAtMillis
+    )
+    val effectiveDays = checkResult.streakDays
+    val isToleranceFrozen = checkResult.status == VynceRepository.StreakEvaluationStatus.TOLERANCE_FROZEN
+    val currentTier = StreakTier.fromDays(effectiveDays)
+    val currentStageIndex = FLAME_EVOLUTION_STAGES.indexOfLast { effectiveDays >= it.minDays }
+    val nextStageIdx = FLAME_EVOLUTION_STAGES.indexOfFirst { it.minDays > effectiveDays }
     val nextStage = FLAME_EVOLUTION_STAGES.getOrNull(nextStageIdx)
     val nextProgress = if (nextStage == null) {
         1f
     } else {
         val prevMin = if (nextStageIdx > 0) FLAME_EVOLUTION_STAGES[nextStageIdx - 1].minDays else 0
         val span = (nextStage.minDays - prevMin).coerceAtLeast(1)
-        ((streakDays - prevMin).toFloat() / span.toFloat()).coerceIn(0.08f, 1f)
+        ((effectiveDays - prevMin).toFloat() / span.toFloat()).coerceIn(0.08f, 1f)
     }
     val isDark = VynceTheme.colors.isDark
 
@@ -137,7 +147,7 @@ fun StreakModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = streakDays.toString(),
+                    text = effectiveDays.toString(),
                     style = MaterialTheme.typography.displayLarge.copy(
                         fontSize = 52.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -151,7 +161,7 @@ fun StreakModal(
                     contentColor = VynceTheme.colors.onAccent
                 ) {
                     Text(
-                        text = "HARI STREAK",
+                        text = if (isToleranceFrozen) "STREAK TERKUNCI" else "HARI STREAK",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.6.sp
@@ -165,16 +175,16 @@ fun StreakModal(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StreakMetaRow(
                     label = "Tahap",
-                    value = streakStageCode(streakDays, currentTier)
+                    value = streakStageCode(effectiveDays, currentTier)
                 )
                 StreakMetaRow(
                     label = "Kondisi",
-                    value = streakMoodStatus(streakDays)
+                    value = streakMoodStatus(effectiveDays, isToleranceFrozen = isToleranceFrozen)
                 )
                 StreakMetaRow(
                     label = "Target",
                     value = if (nextStage != null) {
-                        "${(nextStage.minDays - streakDays).coerceAtLeast(1)} hari menuju ${nextStage.title}"
+                        "${(nextStage.minDays - effectiveDays).coerceAtLeast(1)} hari menuju ${nextStage.title}"
                     } else {
                         "Semua tahap terbuka"
                     }
@@ -225,7 +235,7 @@ fun StreakModal(
                             shadowElevation = 2.dp
                         ) {
                             Text(
-                                text = streakSpeechBubbleText(streakDays),
+                                text = streakSpeechBubbleText(effectiveDays, isToleranceFrozen = isToleranceFrozen),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
@@ -244,7 +254,7 @@ fun StreakModal(
                     }
 
                     StreakFlameCharacter(
-                        days = streakDays,
+                        days = effectiveDays,
                         tier = currentTier,
                         modifier = Modifier.size(134.dp),
                         animate = true
@@ -281,7 +291,7 @@ fun StreakModal(
                             ) {
                                 rowStages.forEachIndexed { colIdx, stage ->
                                     val globalIdx = rowIdx * 5 + colIdx
-                                    val unlocked = streakDays >= stage.minDays
+                                    val unlocked = effectiveDays >= stage.minDays
                                     val isCurrent = globalIdx == currentStageIndex
                                     val tierTag = "streak_tier_${stage.id}"
                                     Column(
@@ -346,9 +356,9 @@ fun StreakModal(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = if (nextStage != null) {
-                                "${(nextStage.minDays - streakDays).coerceAtLeast(1)} hari menuju ${nextStage.title} (${nextStage.levelTag})"
+                                "${(nextStage.minDays - effectiveDays).coerceAtLeast(1)} hari menuju ${nextStage.title} (${nextStage.levelTag})"
                             } else {
-                                "Semua 10 karakter streak terbuka · $streakDays hari"
+                                "Semua 10 karakter streak terbuka · $effectiveDays hari"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

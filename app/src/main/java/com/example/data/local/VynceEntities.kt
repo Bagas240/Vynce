@@ -15,6 +15,7 @@ import com.example.model.DebtStatus
 import com.example.model.NotificationItem
 import com.example.model.PageId
 import com.example.model.PotBadgeColor
+import com.example.model.PotTransaction
 import com.example.model.SavingPot
 import com.example.model.SpendingCategory
 import com.example.model.ThemeMode
@@ -85,6 +86,7 @@ data class TransactionEntity(
 data class SavingPotEntity(
     @PrimaryKey val id: String,
     val createdAt: Long,
+    val sortOrder: Int = 0,
     val name: String,
     val targetDate: String,
     val saved: Double,
@@ -93,7 +95,28 @@ data class SavingPotEntity(
     val accentColor: String,
     val badgeColor: String,
     val autoSaveEnabled: Boolean,
-    val autoSaveMonthly: Double
+    val autoSaveMonthly: Double,
+    val autoSaveSourceCardId: String = "",
+    val lastAutoSaveYearMonth: String = ""
+)
+
+@Entity(
+    tableName = "pot_transactions",
+    indices = [
+        Index(value = ["potId", "createdAt"], name = "index_pot_transactions_potId_createdAt"),
+        Index(value = ["createdAt"], name = "index_pot_transactions_createdAt")
+    ]
+)
+data class PotTransactionEntity(
+    @PrimaryKey val id: String,
+    val potId: String,
+    val createdAt: Long,
+    val amount: Double,
+    val title: String,
+    val sourceCardId: String = "",
+    val sourceLabel: String = "",
+    val isAutoSave: Boolean = false,
+    val timestamp: String = ""
 )
 
 @Entity(
@@ -144,7 +167,8 @@ data class UserProfileEntity(
     val pinHash: String,
     val pinSalt: String,
     val streakDays: Int,
-    val lastActiveDate: String
+    val lastActiveDate: String,
+    val lastStreakTxAtMillis: Long = 0L
 )
 
 @Entity(tableName = "app_settings")
@@ -273,12 +297,15 @@ fun SavingPotEntity.toDomain() = SavingPot(
     accentColor = CardColorKey.fromKey(accentColor),
     badgeColor = PotBadgeColor.fromValue(badgeColor),
     autoSaveEnabled = autoSaveEnabled,
-    autoSaveMonthly = autoSaveMonthly
+    autoSaveMonthly = autoSaveMonthly,
+    autoSaveSourceCardId = autoSaveSourceCardId,
+    lastAutoSaveYearMonth = lastAutoSaveYearMonth
 )
 
-fun SavingPot.toEntity(createdAt: Long) = SavingPotEntity(
+fun SavingPot.toEntity(createdAt: Long, sortOrder: Int = 0) = SavingPotEntity(
     id = id,
     createdAt = createdAt,
+    sortOrder = sortOrder,
     name = VaultCrypto.encrypt(name),
     targetDate = targetDate,
     saved = saved,
@@ -287,7 +314,33 @@ fun SavingPot.toEntity(createdAt: Long) = SavingPotEntity(
     accentColor = accentColor.key,
     badgeColor = badgeColor.value,
     autoSaveEnabled = autoSaveEnabled,
-    autoSaveMonthly = autoSaveMonthly
+    autoSaveMonthly = autoSaveMonthly,
+    autoSaveSourceCardId = autoSaveSourceCardId,
+    lastAutoSaveYearMonth = lastAutoSaveYearMonth
+)
+
+fun PotTransactionEntity.toDomain() = PotTransaction(
+    id = id,
+    potId = potId,
+    amount = amount,
+    title = VaultCrypto.decrypt(title),
+    sourceCardId = sourceCardId,
+    sourceLabel = VaultCrypto.decrypt(sourceLabel),
+    isAutoSave = isAutoSave,
+    createdAtMillis = createdAt,
+    timestamp = timestamp
+)
+
+fun PotTransaction.toEntity(fallbackCreatedAt: Long = System.currentTimeMillis()) = PotTransactionEntity(
+    id = id,
+    potId = potId,
+    createdAt = if (createdAtMillis > 0L) createdAtMillis else fallbackCreatedAt,
+    amount = amount,
+    title = VaultCrypto.encrypt(title),
+    sourceCardId = sourceCardId,
+    sourceLabel = VaultCrypto.encrypt(sourceLabel),
+    isAutoSave = isAutoSave,
+    timestamp = timestamp
 )
 
 fun DebtRecordEntity.toDomain() = DebtRecord(
@@ -350,7 +403,8 @@ fun UserProfileEntity.toDomain() = UserProfile(
     verified = verified,
     onboarded = onboarded,
     streakDays = streakDays,
-    lastActiveDate = VaultCrypto.decrypt(lastActiveDate)
+    lastActiveDate = VaultCrypto.decrypt(lastActiveDate),
+    lastStreakTxAtMillis = lastStreakTxAtMillis
 )
 
 fun UserProfile.toEntity(
@@ -369,7 +423,8 @@ fun UserProfile.toEntity(
     pinHash = pinHash,
     pinSalt = pinSalt,
     streakDays = streakDays,
-    lastActiveDate = VaultCrypto.encrypt(lastActiveDate)
+    lastActiveDate = VaultCrypto.encrypt(lastActiveDate),
+    lastStreakTxAtMillis = lastStreakTxAtMillis
 )
 
 fun AppSettingsEntity.toDomain() = AppSettings(

@@ -13,6 +13,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,15 +31,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
@@ -61,8 +66,10 @@ import com.example.data.CardArtworkStore
 import com.example.data.ProfileAvatarStore
 import com.example.data.rememberProfileAvatar
 import com.example.model.CurrencyCode
+import com.example.model.CustomCategory
 import com.example.model.PageId
 import com.example.model.ThemeMode
+import com.example.model.TransactionKind
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
 import com.example.ui.VynceUiState
@@ -70,6 +77,7 @@ import com.example.ui.components.ProfilePhotoCropModal
 import com.example.ui.components.VynceAvatarBadge
 import com.example.ui.components.VynceHeroCard
 import com.example.ui.components.VynceModalHeader
+import com.example.ui.components.VyncePillTabRow
 import com.example.ui.components.VyncePrimaryButton
 import com.example.ui.components.VynceSurfaceCard
 import com.example.ui.components.VynceSwitch
@@ -91,6 +99,7 @@ private enum class SettingsModalKind {
     PERSONAL,
     LINKED,
     CURRENCY,
+    CATEGORIES,
     EXPORT,
     UPDATE_REPO,
     SIGNOUT
@@ -109,6 +118,9 @@ fun SettingsScreen(
     onToggleDebtSavingsReminders: () -> Unit,
     onToggleHapticFeedback: () -> Unit,
     onToggleAutoRecordReceiptScan: () -> Unit,
+    onAddCustomCategory: (TransactionKind, String, String) -> Unit,
+    onUpdateCustomCategory: (String, TransactionKind, String, String) -> Unit,
+    onDeleteCustomCategory: (String) -> Unit,
     onSetAutoCheckUpdates: (Boolean) -> Unit,
     onSetGithubRepo: (String) -> Unit,
     onCheckUpdatesManual: () -> Unit,
@@ -358,7 +370,8 @@ fun SettingsScreen(
                             uiState = uiState,
                             onSelectTheme = onSelectTheme,
                             onToggleHaptics = onToggleHapticFeedback,
-                            onToggleAutoRecordReceiptScan = onToggleAutoRecordReceiptScan
+                            onToggleAutoRecordReceiptScan = onToggleAutoRecordReceiptScan,
+                            onOpenCategories = { activeModal = SettingsModalKind.CATEGORIES }
                         )
                     }
                 }
@@ -390,7 +403,8 @@ fun SettingsScreen(
                     uiState = uiState,
                     onSelectTheme = onSelectTheme,
                     onToggleHaptics = onToggleHapticFeedback,
-                    onToggleAutoRecordReceiptScan = onToggleAutoRecordReceiptScan
+                    onToggleAutoRecordReceiptScan = onToggleAutoRecordReceiptScan,
+                    onOpenCategories = { activeModal = SettingsModalKind.CATEGORIES }
                 )
             }
             item {
@@ -456,6 +470,13 @@ fun SettingsScreen(
                 onSelectCurrency(code)
                 activeModal = null
             }
+        )
+        SettingsModalKind.CATEGORIES -> CategoriesManagerSheet(
+            customCategories = uiState.customCategories,
+            onDismiss = { activeModal = null },
+            onAddCategory = onAddCustomCategory,
+            onUpdateCategory = onUpdateCustomCategory,
+            onDeleteCategory = onDeleteCustomCategory
         )
         SettingsModalKind.EXPORT -> ExportArchiveSheet(
             onDismiss = { activeModal = null },
@@ -684,7 +705,8 @@ private fun AppCustomizationSection(
     uiState: VynceUiState,
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleHaptics: () -> Unit,
-    onToggleAutoRecordReceiptScan: () -> Unit
+    onToggleAutoRecordReceiptScan: () -> Unit,
+    onOpenCategories: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -770,6 +792,18 @@ private fun AppCustomizationSection(
                 checked = uiState.settings.autoRecordReceiptScan,
                 onToggle = onToggleAutoRecordReceiptScan,
                 tag = "settings_switch_auto_receipt_scan"
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsActionRow(
+                icon = "category",
+                title = "Kategori transaksi",
+                subtitle = if (uiState.customCategories.isEmpty()) {
+                    "Tambah, ubah, atau hapus kategori kustom"
+                } else {
+                    "${uiState.customCategories.size} kategori kustom"
+                },
+                onClick = onOpenCategories,
+                tag = "settings_categories_row"
             )
         }
     }
@@ -1469,5 +1503,327 @@ private fun SignOutSheet(
                 }
             }
         }
+    }
+}
+
+private val SETTINGS_CATEGORY_ICON_OPTIONS = listOf(
+    "label",
+    "shopping_bag",
+    "local_cafe",
+    "train",
+    "home_work",
+    "credit_card",
+    "payments",
+    "laptop_mac",
+    "school",
+    "directions_car",
+    "shield",
+    "trending_up"
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CategoriesManagerSheet(
+    customCategories: List<CustomCategory>,
+    onDismiss: () -> Unit,
+    onAddCategory: (TransactionKind, String, String) -> Unit,
+    onUpdateCategory: (String, TransactionKind, String, String) -> Unit,
+    onDeleteCategory: (String) -> Unit
+) {
+    var selectedKind by remember { mutableStateOf(TransactionKind.EXPENSE) }
+    var nameInput by remember { mutableStateOf("") }
+    var selectedIcon by remember { mutableStateOf("label") }
+    var editingCat by remember { mutableStateOf<CustomCategory?>(null) }
+    var pendingDeleteCat by remember { mutableStateOf<CustomCategory?>(null) }
+
+    val filtered = remember(customCategories, selectedKind) {
+        customCategories.filter { it.kind == selectedKind }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = VynceTheme.colors.surfaceContainerLowest,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            VynceModalHeader(
+                title = "Kategori transaksi",
+                onClose = onDismiss,
+                closeTag = "categories_sheet_close"
+            )
+
+            VyncePillTabRow(
+                items = listOf(
+                    TransactionKind.EXPENSE.value to "Pengeluaran",
+                    TransactionKind.INCOME.value to "Pemasukan"
+                ),
+                selectedId = selectedKind.value,
+                onSelect = { nextId ->
+                    selectedKind = TransactionKind.fromValue(nextId)
+                    editingCat = null
+                    nameInput = ""
+                    selectedIcon = "label"
+                },
+                tagPrefix = "categories_kind"
+            )
+
+            VynceSurfaceCard(
+                containerColor = VynceTheme.colors.surfaceContainerLow,
+                cornerRadius = 16
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = {
+                            Text(
+                                if (editingCat != null) "Edit nama kategori"
+                                else "Nama kategori baru"
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                if (selectedKind == TransactionKind.INCOME) "cth. Freelance, Bonus"
+                                else "cth. Kesehatan, Hobi"
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_category_name_input")
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SETTINGS_CATEGORY_ICON_OPTIONS.forEach { iconKey ->
+                            val active = selectedIcon == iconKey
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (active) MaterialTheme.colorScheme.primaryContainer
+                                        else VynceTheme.colors.surfaceContainerLowest
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (active) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { selectedIcon = iconKey },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = vynceIcon(iconKey),
+                                    contentDescription = iconKey,
+                                    tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (editingCat != null) {
+                            TextButton(
+                                onClick = {
+                                    editingCat = null
+                                    nameInput = ""
+                                    selectedIcon = "label"
+                                }
+                            ) {
+                                Text("Batal")
+                            }
+                        }
+                        VyncePrimaryButton(
+                            text = if (editingCat != null) "Simpan perubahan" else "Tambah kategori",
+                            containerColor = VynceTheme.colors.accent,
+                            contentColor = VynceTheme.colors.onAccent,
+                            enabled = nameInput.isNotBlank(),
+                            onClick = {
+                                val trimmed = nameInput.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    val target = editingCat
+                                    if (target != null) {
+                                        onUpdateCategory(target.id, selectedKind, trimmed, selectedIcon)
+                                    } else {
+                                        onAddCategory(selectedKind, trimmed, selectedIcon)
+                                    }
+                                    editingCat = null
+                                    nameInput = ""
+                                    selectedIcon = "label"
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_category_save_button")
+                        )
+                    }
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                VynceSurfaceCard(
+                    containerColor = VynceTheme.colors.surfaceContainerLow,
+                    cornerRadius = 16
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Belum ada kategori kustom untuk jenis ini.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                VynceSurfaceCard(
+                    containerColor = VynceTheme.colors.surfaceContainerLowest,
+                    cornerRadius = 16
+                ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                    ) {
+                        itemsIndexed(filtered, key = { _, cat -> cat.id }) { idx, cat ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(VynceTheme.colors.surfaceContainerLow),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = vynceIcon(cat.icon),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = cat.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            editingCat = cat
+                                            nameInput = cat.name
+                                            selectedIcon = cat.icon
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("settings_category_edit_${cat.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = vynceIcon("edit"),
+                                            contentDescription = "Edit ${cat.name}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { pendingDeleteCat = cat },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("settings_category_delete_${cat.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = vynceIcon("delete_outline"),
+                                            contentDescription = "Hapus ${cat.name}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (idx < filtered.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDeleteCat?.let { cat ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCat = null },
+            containerColor = VynceTheme.colors.surfaceContainerLowest,
+            title = {
+                Text(
+                    text = "Hapus kategori \"${cat.name}\"?",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Text(
+                    text = "Kategori kustom ini akan dihapus dari pilihan pencatatan baru.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (editingCat?.id == cat.id) {
+                            editingCat = null
+                            nameInput = ""
+                        }
+                        onDeleteCategory(cat.id)
+                        pendingDeleteCat = null
+                    },
+                    modifier = Modifier.testTag("settings_category_delete_confirm")
+                ) {
+                    Text("Hapus", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteCat = null }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }

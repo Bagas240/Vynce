@@ -23,6 +23,7 @@ import com.example.model.DebtKind
 import com.example.model.DebtRecord
 import com.example.model.NotificationItem
 import com.example.model.PageId
+import com.example.model.PotTransaction
 import com.example.model.SavingPot
 import com.example.model.SpendingCategory
 import com.example.model.ThemeMode
@@ -61,6 +62,7 @@ data class VynceUiState(
     val settings: AppSettings = VynceDefaults.initialSettings,
     val notifications: List<NotificationItem> = VynceDefaults.initialNotifications,
     val customCategories: List<CustomCategory> = emptyList(),
+    val potTransactions: List<PotTransaction> = emptyList(),
     val activePage: PageId = PageId.DASHBOARD,
     val quickAddOpen: Boolean = false,
     val quickAddInitialKind: TransactionKind = TransactionKind.INCOME,
@@ -201,6 +203,7 @@ class VynceViewModel(
             settings = persisted.settings,
             notifications = persisted.notifications,
             customCategories = persisted.customCategories,
+            potTransactions = persisted.potTransactions,
             activePage = nav.activePage,
             quickAddOpen = nav.quickAddOpen,
             quickAddInitialKind = nav.quickAddInitialKind,
@@ -325,6 +328,7 @@ class VynceViewModel(
         if (ok) {
             AppIntegrityGuard.resetPinRateLimit()
             lockoutJob?.cancel()
+            repository.refreshStreakAndAutoSave()
             navModalState.update {
                 it.copy(
                     authStage = AuthStage.AUTHENTICATED,
@@ -339,6 +343,9 @@ class VynceViewModel(
 
     fun onAppResumed() {
         if (navModalState.value.authStage == AuthStage.AUTHENTICATED) {
+            viewModelScope.launch {
+                repository.refreshStreakAndAutoSave()
+            }
             triggerAutoUpdateCheckIfDue(bypassInterval = false)
         }
     }
@@ -673,11 +680,20 @@ class VynceViewModel(
         }
     }
 
-    fun addCustomCategory(kind: TransactionKind, name: String) {
+    fun addCustomCategory(kind: TransactionKind, name: String, icon: String = "label") {
         viewModelScope.launch {
-            val created = repository.addCustomCategory(kind, name)
+            val created = repository.addCustomCategory(kind, name, icon)
             if (created != null) {
                 showToast("Kategori \"${created.name}\" ditambahkan.")
+            }
+        }
+    }
+
+    fun updateCustomCategory(id: String, kind: TransactionKind, name: String, icon: String) {
+        viewModelScope.launch {
+            val updated = repository.updateCustomCategory(id, kind, name, icon)
+            if (updated != null) {
+                showToast("Kategori \"${updated.name}\" diperbarui.")
             }
         }
     }
@@ -685,6 +701,7 @@ class VynceViewModel(
     fun deleteCustomCategory(id: String) {
         viewModelScope.launch {
             repository.deleteCustomCategory(id)
+            showToast("Kategori dihapus.")
         }
     }
 
@@ -865,9 +882,10 @@ class VynceViewModel(
         }
     }
 
-    fun topUpPot(potId: String, amount: Double) {
+    fun topUpPot(potId: String, amount: Double, sourceCardId: String = "", note: String = "") {
         viewModelScope.launch {
-            repository.topUpPot(potId, amount)
+            repository.topUpPot(potId, amount, sourceCardId, note)
+            showToast("Setoran tabungan berhasil.")
         }
     }
 
@@ -876,16 +894,87 @@ class VynceViewModel(
         goal: Double,
         targetDate: String,
         icon: String,
-        accentColor: CardColorKey
+        accentColor: CardColorKey,
+        autoSaveEnabled: Boolean = false,
+        autoSaveMonthly: Double = 100.0,
+        autoSaveSourceCardId: String = ""
     ) {
         viewModelScope.launch {
-            repository.createPot(name, goal, targetDate, icon, accentColor)
+            repository.createPot(
+                name = name,
+                goal = goal,
+                targetDate = targetDate,
+                icon = icon,
+                accentColor = accentColor,
+                autoSaveEnabled = autoSaveEnabled,
+                autoSaveMonthly = autoSaveMonthly,
+                autoSaveSourceCardId = autoSaveSourceCardId
+            )
+            showToast("Target tabungan dibuat.")
         }
     }
 
-    fun updatePotAutoSave(potId: String, enabled: Boolean, monthlyAmount: Double) {
+    fun updatePot(
+        potId: String,
+        name: String,
+        goal: Double,
+        saved: Double,
+        targetDate: String,
+        icon: String,
+        accentColor: CardColorKey,
+        autoSaveEnabled: Boolean,
+        autoSaveMonthly: Double,
+        autoSaveSourceCardId: String
+    ) {
         viewModelScope.launch {
-            repository.updatePotAutoSave(potId, enabled, monthlyAmount)
+            repository.updatePot(
+                potId = potId,
+                name = name,
+                goal = goal,
+                saved = saved,
+                targetDate = targetDate,
+                icon = icon,
+                accentColor = accentColor,
+                autoSaveEnabled = autoSaveEnabled,
+                autoSaveMonthly = autoSaveMonthly,
+                autoSaveSourceCardId = autoSaveSourceCardId
+            )
+            showToast("Target tabungan diperbarui.")
+        }
+    }
+
+    fun deletePot(potId: String) {
+        viewModelScope.launch {
+            repository.deletePot(potId)
+            showToast("Target tabungan dihapus.")
+        }
+    }
+
+    fun reorderPots(orderedIds: List<String>) {
+        viewModelScope.launch {
+            repository.reorderPots(orderedIds)
+        }
+    }
+
+    fun updatePotAutoSave(
+        potId: String,
+        enabled: Boolean,
+        monthlyAmount: Double,
+        sourceCardId: String? = null
+    ) {
+        viewModelScope.launch {
+            repository.updatePotAutoSave(potId, enabled, monthlyAmount, sourceCardId)
+        }
+    }
+
+    fun runAutoSaveForPot(potId: String) {
+        viewModelScope.launch {
+            val paid = repository.runAutoSaveForPot(potId)
+            if (paid) {
+                showToast("Bayar otomatis tabungan berhasil dicatat.")
+            } else {
+                showToast("Setoran auto-pay gagal atau saldo dompet tidak cukup.")
+            }
         }
     }
 

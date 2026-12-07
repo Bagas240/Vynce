@@ -338,7 +338,11 @@ private fun AuthenticatedAppContent(
                         widthSizeClass = widthSizeClass,
                         onTopUpPot = viewModel::topUpPot,
                         onCreatePot = viewModel::createPot,
-                        onUpdatePotAutoSave = viewModel::updatePotAutoSave
+                        onUpdatePot = viewModel::updatePot,
+                        onDeletePot = viewModel::deletePot,
+                        onReorderPots = viewModel::reorderPots,
+                        onUpdatePotAutoSave = viewModel::updatePotAutoSave,
+                        onRunAutoSaveNow = viewModel::runAutoSaveForPot
                     )
                     PageId.SETTINGS -> SettingsScreen(
                         uiState = uiState,
@@ -352,6 +356,9 @@ private fun AuthenticatedAppContent(
                         onToggleDebtSavingsReminders = viewModel::toggleDebtSavingsReminders,
                         onToggleHapticFeedback = viewModel::toggleHapticFeedback,
                         onToggleAutoRecordReceiptScan = viewModel::toggleAutoRecordReceiptScan,
+                        onAddCustomCategory = viewModel::addCustomCategory,
+                        onUpdateCustomCategory = viewModel::updateCustomCategory,
+                        onDeleteCustomCategory = viewModel::deleteCustomCategory,
                         onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                         onSetGithubRepo = viewModel::setGithubRepo,
                         onCheckUpdatesManual = viewModel::checkForUpdatesManual,
@@ -417,6 +424,7 @@ private fun AuthenticatedAppContent(
         autoRecordReceiptScan = uiState.settings.autoRecordReceiptScan,
         onDismiss = viewModel::closeQuickAdd,
         onAddCustomCategory = viewModel::addCustomCategory,
+        onUpdateCustomCategory = viewModel::updateCustomCategory,
         onDeleteCustomCategory = viewModel::deleteCustomCategory,
         onSave = viewModel::addTransaction,
         onShowToast = viewModel::showToast,
@@ -434,6 +442,8 @@ private fun AuthenticatedAppContent(
     StreakModal(
         open = uiState.streakOpen,
         streakDays = uiState.profile.streakDays,
+        lastActiveDate = uiState.profile.lastActiveDate,
+        lastStreakTxAtMillis = uiState.profile.lastStreakTxAtMillis,
         onDismiss = { viewModel.setStreakOpen(false) }
     )
 

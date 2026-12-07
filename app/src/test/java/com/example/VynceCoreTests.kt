@@ -1098,4 +1098,142 @@ class VynceCoreTests {
         assertEquals(SpendingCategory.COFFEE_LEISURE, cafeParsed.category)
         assertEquals("Starbucks", cafeParsed.merchantName)
     }
+
+    @Test
+    fun streakWindowExpiresAfter24HoursAndEnforcesTwoDayTolerance() {
+        val utc = java.time.ZoneId.of("UTC")
+        val t0 = java.time.ZonedDateTime.of(2026, 12, 1, 10, 0, 0, 0, utc).toInstant().toEpochMilli()
+
+        // Streak = 1: valid inside 24h, expires immediately after >24h (no tolerance below 2 days)
+        val within24h = VynceRepository.evaluateStreakOnCheck(
+            streakDays = 1,
+            lastActiveDate = "2026-12-01",
+            lastStreakTxAtMillis = t0,
+            nowMs = t0 + 23L * 3_600_000L,
+            zoneId = utc
+        )
+        assertEquals(VynceRepository.StreakEvaluationStatus.ACTIVE, within24h.status)
+        assertEquals(1, within24h.streakDays)
+
+        val after24hDay1 = VynceRepository.evaluateStreakOnCheck(
+            streakDays = 1,
+            lastActiveDate = "2026-12-01",
+            lastStreakTxAtMillis = t0,
+            nowMs = t0 + 25L * 3_600_000L,
+            zoneId = utc
+        )
+        assertEquals(VynceRepository.StreakEvaluationStatus.EXPIRED, after24hDay1.status)
+        assertEquals(0, after24hDay1.streakDays)
+        assertTrue(after24hDay1.didReset)
+
+        // Streak = 2: >24h and <=48h freezes at 2 ("stuck di situ") even on a new calendar date
+        val t1 = java.time.ZonedDateTime.of(2026, 12, 2, 10, 0, 0, 0, utc).toInstant().toEpochMilli()
+        val frozenCheck = VynceRepository.evaluateStreakOnCheck(
+            streakDays = 2,
+            lastActiveDate = "2026-12-02",
+            lastStreakTxAtMillis = t1,
+            nowMs = t1 + 26L * 3_600_000L,
+            zoneId = utc
+        )
+        assertEquals(VynceRepository.StreakEvaluationStatus.TOLERANCE_FROZEN, frozenCheck.status)
+        assertEquals(2, frozenCheck.streakDays)
+        assertFalse(frozenCheck.didReset)
+
+        val rescuedTx = VynceRepository.resolveStreakAfterTransaction(
+            streakDays = 2,
+            lastActiveDate = "2026-12-02",
+            lastStreakTxAtMillis = t1,
+            nowMs = t1 + 26L * 3_600_000L,
+            zoneId = utc
+        )
+        assertEquals(2, rescuedTx.streakDays)
+        assertFalse(rescuedTx.didAdvance)
+        assertTrue(rescuedTx.rescuedTolerance)
+
+        // Within 24h on the next calendar date advances normally
+        val normalAdvance = VynceRepository.resolveStreakAfterTransaction(
+            streakDays = 2,
+            lastActiveDate = "2026-12-02",
+            lastStreakTxAtMillis = t1,
+            nowMs = t1 + 20L * 3_600_000L,
+            zoneId = utc
+        )
+        assertEquals(3, normalAdvance.streakDays)
+        assertTrue(normalAdvance.didAdvance)
+        assertFalse(normalAdvance.rescuedTolerance)
+
+        // Beyond 48h expires completely
+        val expiredCheck = VynceRepository.evaluateStreakOnCheck(
+            streakDays = 5,
+            lastActiveDate = "2026-12-02",
+            lastStreakTxAtMillis = t1,
+            nowMs = t1 + 49L * 3_600_000L,
+            zoneId = utc
+        )
+        assertEquals(VynceRepository.StreakEvaluationStatus.EXPIRED, expiredCheck.status)
+        assertEquals(0, expiredCheck.streakDays)
+        assertTrue(expiredCheck.didReset)
+    }
+
+    @Test
+    fun monthlyAutoSaveTriggerRespectsEnabledStateGoalAndCurrentMonth() {
+        val basePot = SavingPot(
+            id = "p_auto",
+            name = "Dana Darurat",
+            targetDate = "2027-12",
+            saved = 200.0,
+            goal = 1000.0,
+            icon = "shield",
+            accentColor = CardColorKey.CARD_MINT,
+            badgeColor = PotBadgeColor.MINT,
+            autoSaveEnabled = true,
+            autoSaveMonthly = 100.0,
+            autoSaveSourceCardId = "c1",
+            lastAutoSaveYearMonth = "2026-11"
+        )
+
+        assertTrue(VynceRepository.shouldRunMonthlyAutoSave(basePot, "2026-12", dayOfMonth = 6))
+        assertFalse(VynceRepository.shouldRunMonthlyAutoSave(basePot.copy(lastAutoSaveYearMonth = "2026-12"), "2026-12", dayOfMonth = 6))
+        assertFalse(VynceRepository.shouldRunMonthlyAutoSave(basePot.copy(autoSaveEnabled = false), "2026-12", dayOfMonth = 1))
+        assertFalse(VynceRepository.shouldRunMonthlyAutoSave(basePot.copy(saved = 1000.0), "2026-12", dayOfMonth = 1))
+        assertTrue(VynceRepository.shouldRunMonthlyAutoSave(basePot.copy(lastAutoSaveYearMonth = ""), "2026-12", dayOfMonth = 1))
+        assertFalse(VynceRepository.shouldRunMonthlyAutoSave(basePot.copy(lastAutoSaveYearMonth = ""), "2026-12", dayOfMonth = 15))
+    }
+
+    @Test
+    fun analyticsCalculatorResolvesCustomCategoryIcons() {
+        val now = 1_765_000_000_000L
+        val customCats = listOf(
+            CustomCategory(id = "cc_tech", kind = TransactionKind.EXPENSE, name = "Gadget & Hobi", icon = "laptop_mac")
+        )
+        val txs = listOf(
+            TransactionItem(
+                id = "tx_custom",
+                kind = TransactionKind.EXPENSE,
+                title = "Keyboard",
+                subtitle = "Toko",
+                amount = 50.0,
+                category = SpendingCategory.GROCERIES_DINING,
+                customCategory = "Gadget & Hobi",
+                cardId = "c1",
+                icon = "laptop_mac",
+                timestamp = "Hari ini",
+                createdAtMillis = now
+            )
+        )
+
+        val computed = com.example.ui.screens.AnalyticsCalculator.compute(
+            scopedTransactions = txs,
+            cards = emptyList(),
+            savingsPots = emptyList(),
+            debts = emptyList(),
+            period = com.example.ui.screens.AnalyticsViewKey.ALL,
+            nowMs = now,
+            customCategories = customCats
+        )
+
+        assertEquals(1, computed.expenseCategories.size)
+        assertEquals("Gadget & Hobi", computed.expenseCategories.first().displayName)
+        assertEquals("laptop_mac", computed.expenseCategories.first().icon)
+    }
 }

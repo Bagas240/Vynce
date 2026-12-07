@@ -8,10 +8,14 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -79,7 +83,22 @@ private val TRANSACTION_KIND_OPTIONS = listOf(
     TransactionKind.EXPENSE to "Expense"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val CATEGORY_ICON_CHOICES = listOf(
+    "label",
+    "shopping_bag",
+    "local_cafe",
+    "train",
+    "home_work",
+    "credit_card",
+    "payments",
+    "laptop_mac",
+    "school",
+    "directions_car",
+    "shield",
+    "trending_up"
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QuickAddModal(
     open: Boolean,
@@ -90,7 +109,8 @@ fun QuickAddModal(
     primaryCurrency: CurrencyCode = CurrencyCode.IDR,
     autoRecordReceiptScan: Boolean = true,
     onDismiss: () -> Unit,
-    onAddCustomCategory: (TransactionKind, String) -> Unit = { _, _ -> },
+    onAddCustomCategory: (TransactionKind, String, String) -> Unit = { _, _, _ -> },
+    onUpdateCustomCategory: (String, TransactionKind, String, String) -> Unit = { _, _, _, _ -> },
     onDeleteCustomCategory: (String) -> Unit = {},
     onSave: (TransactionKind, Double, String, SpendingCategory, String, String?) -> Unit,
     onShowToast: (String) -> Unit = {},
@@ -115,7 +135,9 @@ fun QuickAddModal(
     }
     var selectedCustomCategory by remember(open, initialKind) { mutableStateOf<String?>(null) }
     var addingCustomCategory by remember(open) { mutableStateOf(false) }
+    var editingCustomCategoryId by remember(open) { mutableStateOf<String?>(null) }
     var newCategoryInput by remember(open) { mutableStateOf("") }
+    var newCategoryIcon by remember(open) { mutableStateOf("label") }
 
     var isScanningReceipt by remember(open) { mutableStateOf(false) }
     var scanStatusMessage by remember(open) { mutableStateOf<String?>(null) }
@@ -703,21 +725,45 @@ fun QuickAddModal(
                                             )
                                         },
                                         trailingIcon = {
-                                            IconButton(
-                                                onClick = {
-                                                    if (selectedCustomCategory == custom.name) {
-                                                        selectedCustomCategory = null
-                                                    }
-                                                    onDeleteCustomCategory(custom.id)
-                                                },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = vynceIcon("delete_outline"),
-                                                    contentDescription = "Delete ${custom.name}",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = {
+                                                        categoryExpanded = false
+                                                        editingCustomCategoryId = custom.id
+                                                        newCategoryInput = custom.name
+                                                        newCategoryIcon = custom.icon
+                                                        addingCustomCategory = true
+                                                    },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = vynceIcon("edit"),
+                                                        contentDescription = "Edit ${custom.name}",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        if (selectedCustomCategory == custom.name) {
+                                                            selectedCustomCategory = null
+                                                        }
+                                                        if (editingCustomCategoryId == custom.id) {
+                                                            editingCustomCategoryId = null
+                                                            addingCustomCategory = false
+                                                            newCategoryInput = ""
+                                                        }
+                                                        onDeleteCustomCategory(custom.id)
+                                                    },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = vynceIcon("delete_outline"),
+                                                        contentDescription = "Delete ${custom.name}",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
                                             }
                                         },
                                         onClick = {
@@ -745,6 +791,9 @@ fun QuickAddModal(
                                 },
                                 onClick = {
                                     categoryExpanded = false
+                                    editingCustomCategoryId = null
+                                    newCategoryInput = ""
+                                    newCategoryIcon = "label"
                                     addingCustomCategory = true
                                 },
                                 modifier = Modifier.testTag("quick_add_new_category_item")
@@ -767,8 +816,11 @@ fun QuickAddModal(
                                 onValueChange = { newCategoryInput = it },
                                 label = {
                                     Text(
-                                        if (kind == TransactionKind.INCOME) "New income category"
-                                        else "New expense category"
+                                        when {
+                                            editingCustomCategoryId != null -> "Edit kategori"
+                                            kind == TransactionKind.INCOME -> "New income category"
+                                            else -> "New expense category"
+                                        }
                                     )
                                 },
                                 placeholder = {
@@ -783,6 +835,39 @@ fun QuickAddModal(
                                     .fillMaxWidth()
                                     .testTag("quick_add_custom_cat_input")
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CATEGORY_ICON_CHOICES.forEach { iconKey ->
+                                    val selected = newCategoryIcon == iconKey
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.primaryContainer
+                                                else VynceTheme.colors.surfaceContainerLowest
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (selected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outlineVariant,
+                                                shape = CircleShape
+                                            )
+                                            .clickable { newCategoryIcon = iconKey },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = vynceIcon(iconKey),
+                                            contentDescription = iconKey,
+                                            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
@@ -790,6 +875,7 @@ fun QuickAddModal(
                                 TextButton(
                                     onClick = {
                                         addingCustomCategory = false
+                                        editingCustomCategoryId = null
                                         newCategoryInput = ""
                                     }
                                 ) {
@@ -799,9 +885,16 @@ fun QuickAddModal(
                                     onClick = {
                                         val trimmed = newCategoryInput.trim()
                                         if (trimmed.isNotEmpty()) {
-                                            onAddCustomCategory(kind, trimmed)
+                                            val editId = editingCustomCategoryId
+                                            if (editId != null) {
+                                                onUpdateCustomCategory(editId, kind, trimmed, newCategoryIcon)
+                                            } else {
+                                                onAddCustomCategory(kind, trimmed, newCategoryIcon)
+                                            }
                                             selectedCustomCategory = trimmed
                                             newCategoryInput = ""
+                                            newCategoryIcon = "label"
+                                            editingCustomCategoryId = null
                                             addingCustomCategory = false
                                         }
                                     },
@@ -814,7 +907,7 @@ fun QuickAddModal(
                                     modifier = Modifier.testTag("quick_add_custom_cat_save")
                                 ) {
                                     Text(
-                                        text = "Add category",
+                                        text = if (editingCustomCategoryId != null) "Simpan" else "Add category",
                                         style = MaterialTheme.typography.labelMedium,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                     )

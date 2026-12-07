@@ -56,6 +56,7 @@ fun AnalyticsScreen(
         uiState.cards,
         uiState.savingsPots,
         uiState.debts,
+        uiState.customCategories,
         viewMode,
         nowMs
     ) {
@@ -65,7 +66,8 @@ fun AnalyticsScreen(
             savingsPots = uiState.savingsPots,
             debts = uiState.debts,
             period = viewMode,
-            nowMs = nowMs
+            nowMs = nowMs,
+            customCategories = uiState.customCategories
         )
     }
 

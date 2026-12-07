@@ -13,13 +13,14 @@ import com.example.model.AppSettings
         WalletCardEntity::class,
         TransactionEntity::class,
         SavingPotEntity::class,
+        PotTransactionEntity::class,
         DebtRecordEntity::class,
         NotificationEntity::class,
         CustomCategoryEntity::class,
         UserProfileEntity::class,
         AppSettingsEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class VynceDatabase : RoomDatabase() {
@@ -28,6 +29,44 @@ abstract class VynceDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var instance: VynceDatabase? = null
+
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE user_profile ADD COLUMN lastStreakTxAtMillis INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE saving_pots ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE saving_pots ADD COLUMN autoSaveSourceCardId TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE saving_pots ADD COLUMN lastAutoSaveYearMonth TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pot_transactions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        potId TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        amount REAL NOT NULL,
+                        title TEXT NOT NULL,
+                        sourceCardId TEXT NOT NULL DEFAULT '',
+                        sourceLabel TEXT NOT NULL DEFAULT '',
+                        isAutoSave INTEGER NOT NULL DEFAULT 0,
+                        timestamp TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_pot_transactions_potId_createdAt ON pot_transactions(potId, createdAt)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_pot_transactions_createdAt ON pot_transactions(createdAt)"
+                )
+            }
+        }
 
         private val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -137,7 +176,8 @@ abstract class VynceDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .fallbackToDestructiveMigration(true)
                     .build()

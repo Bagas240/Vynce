@@ -98,6 +98,16 @@ enum class SpendingCategory(val displayName: String) {
     SALARY_TRANSFERS("Salary & Transfers"),
     DIVIDENDS("Dividends");
 
+    fun defaultIconName(): String = when (this) {
+        HOUSING_UTILITIES -> "home_work"
+        GROCERIES_DINING -> "shopping_bag"
+        TRAVEL_TRANSIT -> "train"
+        SUBSCRIPTIONS -> "credit_card"
+        COFFEE_LEISURE -> "local_cafe"
+        SALARY_TRANSFERS -> "account_balance"
+        DIVIDENDS -> "trending_up"
+    }
+
     companion object {
         val expenseCategories = listOf(
             GROCERIES_DINING,
@@ -182,7 +192,22 @@ data class SavingPot(
     val accentColor: CardColorKey,
     val badgeColor: PotBadgeColor,
     val autoSaveEnabled: Boolean,
-    val autoSaveMonthly: Double
+    val autoSaveMonthly: Double,
+    val autoSaveSourceCardId: String = "",
+    val lastAutoSaveYearMonth: String = ""
+)
+
+@Serializable
+data class PotTransaction(
+    val id: String,
+    val potId: String,
+    val amount: Double,
+    val title: String,
+    val sourceCardId: String = "",
+    val sourceLabel: String = "",
+    val isAutoSave: Boolean = false,
+    val createdAtMillis: Long = 0L,
+    val timestamp: String = ""
 )
 
 @Serializable
@@ -294,7 +319,8 @@ data class UserProfile(
     val verified: Boolean = true,
     val onboarded: Boolean = false,
     val streakDays: Int = 0,
-    val lastActiveDate: String = ""
+    val lastActiveDate: String = "",
+    val lastStreakTxAtMillis: Long = 0L
 )
 
 @Serializable
@@ -338,7 +364,8 @@ data class VyncePersistedState(
     val profile: UserProfile,
     val settings: AppSettings,
     val notifications: List<NotificationItem>,
-    val customCategories: List<CustomCategory> = emptyList()
+    val customCategories: List<CustomCategory> = emptyList(),
+    val potTransactions: List<PotTransaction> = emptyList()
 )
 
 private val IDR_THOUSANDS_DOT_REGEX = Regex("^-?\\d{1,3}(\\.\\d{3})+$")

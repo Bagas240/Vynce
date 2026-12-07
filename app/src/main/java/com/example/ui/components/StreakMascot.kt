@@ -67,7 +67,8 @@ fun streakStageCode(days: Int, tier: StreakTier): String = when {
     else -> "Lv10 · Kaisar Solaris"
 }
 
-fun streakMoodStatus(days: Int): String = when {
+fun streakMoodStatus(days: Int, isToleranceFrozen: Boolean = false): String = when {
+    isToleranceFrozen && days >= 2 -> "Terkunci (Toleransi 24j+)"
     days <= 0 -> "Menunggu catatan"
     days == 1 -> "Baru menyala"
     days == 2 -> "Makin lincah"
@@ -106,10 +107,12 @@ fun streakMoodSubtitle(days: Int): String = when {
     else -> "Semua 10 karakter streak terbuka! Disiplin finansialmu tak tergoyahkan."
 }
 
-fun streakSpeechBubbleText(days: Int): String = when {
+fun streakSpeechBubbleText(days: Int, isToleranceFrozen: Boolean = false): String = when {
+    isToleranceFrozen && days >= 2 ->
+        "Sudah lewat 24 jam tanpa transaksi! Streak terkunci di $days hari (toleransi 2 hari). Catat transaksi sebelum 48 jam agar tidak ulang!"
     days <= 0 -> "Catat transaksimu hari ini yuk, biar streak langsung menyala!"
     days == 1 -> "Aku baru menetas nih! Catat rutin biar kita naik level cepat."
-    days == 2 -> "Hari ke-2! Kecepatanku nambah, jangan sampai streak terputus ya!"
+    days == 2 -> "Hari ke-2! Kecepatanku nambah, jangan sampai lewat 24 jam tanpa transaksi ya!"
     days in 3..6 -> "Yey! Sudah $days hari beruntun, semangatku lagi membara banget!"
     days in 7..13 -> "Mode tempur aktif! Dompetmu terpantau makin rapi dan terkendali."
     days in 14..29 -> "Aura tingkat tinggi! Disiplin keuanganmu patut diacungi jempol."

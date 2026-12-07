@@ -53,8 +53,14 @@ interface VynceDao {
     @Query("DELETE FROM transactions")
     suspend fun clearTransactions()
 
-    @Query("SELECT * FROM saving_pots ORDER BY createdAt DESC")
+    @Query("SELECT * FROM saving_pots ORDER BY sortOrder ASC, createdAt DESC")
     fun observePots(): Flow<List<SavingPotEntity>>
+
+    @Query("SELECT * FROM saving_pots ORDER BY sortOrder ASC, createdAt DESC")
+    suspend fun getPotsOnce(): List<SavingPotEntity>
+
+    @Query("SELECT COUNT(*) FROM saving_pots")
+    suspend fun getPotCount(): Int
 
     @Query("SELECT * FROM saving_pots WHERE id = :id LIMIT 1")
     suspend fun getPotById(id: String): SavingPotEntity?
@@ -65,8 +71,29 @@ interface VynceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPots(pots: List<SavingPotEntity>)
 
+    @Query("DELETE FROM saving_pots WHERE id = :id")
+    suspend fun deletePotById(id: String)
+
     @Query("DELETE FROM saving_pots")
     suspend fun clearPots()
+
+    @Query("SELECT * FROM pot_transactions ORDER BY createdAt DESC")
+    fun observePotTransactions(): Flow<List<PotTransactionEntity>>
+
+    @Query("SELECT * FROM pot_transactions ORDER BY createdAt DESC")
+    suspend fun getPotTransactionsOnce(): List<PotTransactionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPotTransaction(tx: PotTransactionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPotTransactions(txs: List<PotTransactionEntity>)
+
+    @Query("DELETE FROM pot_transactions WHERE potId = :potId")
+    suspend fun deletePotTransactionsForPot(potId: String)
+
+    @Query("DELETE FROM pot_transactions")
+    suspend fun clearPotTransactions()
 
     @Query("SELECT * FROM debt_records ORDER BY createdAt DESC")
     fun observeDebts(): Flow<List<DebtRecordEntity>>
@@ -115,6 +142,9 @@ interface VynceDao {
 
     @Query("SELECT * FROM custom_categories ORDER BY createdAt ASC")
     suspend fun getCustomCategoriesOnce(): List<CustomCategoryEntity>
+
+    @Query("SELECT * FROM custom_categories WHERE id = :id LIMIT 1")
+    suspend fun getCustomCategoryById(id: String): CustomCategoryEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCustomCategory(category: CustomCategoryEntity)
