@@ -154,13 +154,13 @@ fun MotionGraphicBackdrop(
         VynceTheme.backgroundBrush
     }
 
-    val skyAlpha = if (intense) 0.18f else if (isDark) 0.11f else 0.11f
-    val mintAlpha = if (intense) 0.12f else if (isDark) 0.04f else 0.09f
+    val skyAlpha = if (intense) 0.18f else if (isDark) 0.05f else 0.11f
+    val mintAlpha = if (intense) 0.12f else if (isDark) 0.03f else 0.09f
 
     val skyBlobBrush = remember(skyAlpha, isDark, intense) {
         Brush.radialGradient(
             colors = listOf(
-                (if (intense) Color.White else if (isDark) Color(0xFF235699) else VynceSky).copy(alpha = skyAlpha),
+                (if (intense) Color.White else if (isDark) Color(0xFF0E294B) else VynceSky).copy(alpha = skyAlpha),
                 Color.Transparent
             )
         )
@@ -168,7 +168,7 @@ fun MotionGraphicBackdrop(
     val mintBlobBrush = remember(mintAlpha, isDark, intense) {
         Brush.radialGradient(
             colors = listOf(
-                (if (intense) Color(0xFF66C2FF) else if (isDark) Color(0xFF1B3A63) else VynceMint).copy(alpha = mintAlpha),
+                (if (intense) Color(0xFF66C2FF) else if (isDark) Color(0xFF153B6B) else VynceMint).copy(alpha = mintAlpha),
                 Color.Transparent
             )
         )
@@ -356,13 +356,24 @@ fun VynceAvatarBadge(
     val innerShape = remember(cornerRadius) {
         RoundedCornerShape((cornerRadius - 3.dp).coerceAtLeast(8.dp))
     }
-    val frameBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(
-                VynceMint.copy(alpha = 0.80f),
-                VynceSky.copy(alpha = 0.75f)
+    val isDarkTheme = VynceTheme.colors.isDark
+    val accentColor = VynceTheme.colors.accent
+    val frameBrush = remember(isDarkTheme, accentColor) {
+        if (isDarkTheme) {
+            Brush.linearGradient(
+                colors = listOf(
+                    accentColor.copy(alpha = 0.82f),
+                    Color(0xFF3E6B22).copy(alpha = 0.85f)
+                )
             )
-        )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    VynceMint.copy(alpha = 0.80f),
+                    VynceSky.copy(alpha = 0.75f)
+                )
+            )
+        }
     }
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     val primaryColor = MaterialTheme.colorScheme.primary

@@ -125,7 +125,10 @@ fun QuickAddModal(
     var amountText by remember(open) { mutableStateOf("") }
     var titleText by remember(open) { mutableStateOf("") }
     var cardId by remember(open, initialCardId) {
-        mutableStateOf(initialCardId.ifEmpty { cards.firstOrNull()?.id ?: "" })
+        val defaultId = initialCardId.takeIf { id ->
+            id.isNotEmpty() && cards.any { it.id == id && !it.frozen }
+        } ?: cards.firstOrNull { !it.frozen }?.id ?: cards.firstOrNull()?.id.orEmpty()
+        mutableStateOf(defaultId)
     }
     var category by remember(open, initialKind) {
         mutableStateOf(
@@ -151,8 +154,11 @@ fun QuickAddModal(
     }
 
     LaunchedEffect(open, cards) {
-        if (open && cards.isNotEmpty() && cards.none { it.id == cardId }) {
-            cardId = cards.first().id
+        if (open && cards.isNotEmpty()) {
+            val current = cards.firstOrNull { it.id == cardId }
+            if (current == null || current.frozen) {
+                cardId = cards.firstOrNull { !it.frozen }?.id ?: cards.first().id
+            }
         }
     }
 
@@ -187,8 +193,15 @@ fun QuickAddModal(
                         category = parsed.category
                         selectedCustomCategory = parsed.customCategoryName
                         addingCustomCategory = false
-                        val targetCardId = parsed.suggestedCardId
-                            ?: cardId.ifEmpty { cards.firstOrNull()?.id ?: "" }
+                        val suggestedCard = parsed.suggestedCardId?.let { id -> cards.firstOrNull { it.id == id } }
+                        val resolvedCard = when {
+                            suggestedCard != null && !suggestedCard.frozen -> suggestedCard
+                            else -> cards.firstOrNull { it.id == cardId && !it.frozen }
+                                ?: cards.firstOrNull { !it.frozen }
+                                ?: suggestedCard
+                                ?: cards.firstOrNull()
+                        }
+                        val targetCardId = resolvedCard?.id.orEmpty()
                         if (targetCardId.isNotEmpty()) {
                             cardId = targetCardId
                         }
@@ -202,19 +215,24 @@ fun QuickAddModal(
                         }
 
                         if (autoRecordReceiptScan && parsed.amountUsdBase > 0.0 && targetCardId.isNotEmpty()) {
-                            onSave(
-                                parsed.kind,
-                                parsed.amountUsdBase,
-                                parsed.title,
-                                parsed.category,
-                                targetCardId,
-                                parsed.customCategoryName
-                            )
-                            val kindTag = if (parsed.kind == TransactionKind.INCOME) "+" else "-"
-                            val formattedVal = formatReceiptPreviewAmount(parsed.amountPrimary, primaryCurrency)
-                            val catLabel = parsed.customCategoryName ?: parsed.category.displayName
-                            onShowToast("Struk tercatat: ${parsed.title} ($kindTag$formattedVal · $catLabel)")
-                            onDismiss()
+                            if (resolvedCard?.frozen == true) {
+                                scanStatusIsError = true
+                                scanStatusMessage = "Kartu ${resolvedCard.title} sedang dibekukan (Frozen). Buka freeze di Wallet atau gunakan kartu aktif."
+                            } else {
+                                onSave(
+                                    parsed.kind,
+                                    parsed.amountUsdBase,
+                                    parsed.title,
+                                    parsed.category,
+                                    targetCardId,
+                                    parsed.customCategoryName
+                                )
+                                val kindTag = if (parsed.kind == TransactionKind.INCOME) "+" else "-"
+                                val formattedVal = formatReceiptPreviewAmount(parsed.amountPrimary, primaryCurrency)
+                                val catLabel = parsed.customCategoryName ?: parsed.category.displayName
+                                onShowToast("Struk tercatat: ${parsed.title} ($kindTag$formattedVal · $catLabel)")
+                                onDismiss()
+                            }
                         } else if (parsed.amountUsdBase <= 0.0) {
                             scanStatusIsError = false
                             scanStatusMessage =
@@ -663,7 +681,25 @@ fun QuickAddModal(
                         ) {
                             cards.forEach { card ->
                                 DropdownMenuItem(
-                                    text = { Text(card.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    text = {
+                                        Text(
+                                            text = if (card.frozen) "${card.title} (Frozen)" else card.title,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = if (card.frozen) MaterialTheme.colorScheme.onSurfaceVariant
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    enabled = !card.frozen,
+                                    leadingIcon = if (card.frozen) {
+                                        {
+                                            Icon(
+                                                imageVector = vynceIcon("lock"),
+                                                contentDescription = "Frozen",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
                                     onClick = {
                                         cardId = card.id
                                         accountExpanded = false
@@ -921,9 +957,17 @@ fun QuickAddModal(
                     parseMoneyInput(amountText, primaryCurrency)
                 }
                 val targetCardId = selectedCard?.id ?: ""
+                val isSelectedFrozen = selectedCard?.frozen == true
+                if (isSelectedFrozen && selectedCard != null) {
+                    Text(
+                        text = "Kartu ${selectedCard.title} sedang dibekukan (Frozen). Tidak bisa mencatat transaksi pada kartu ini.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 VyncePrimaryButton(
-                    text = "Save entry",
-                    enabled = targetCardId.isNotEmpty() && parsedAmount != null && parsedAmount > 0.0,
+                    text = if (isSelectedFrozen) "Kartu dibekukan (Frozen)" else "Save entry",
+                    enabled = targetCardId.isNotEmpty() && !isSelectedFrozen && parsedAmount != null && parsedAmount > 0.0,
                     onClick = {
                         val num = parsedAmount ?: return@VyncePrimaryButton
                         val amountUsdBase = primaryCurrency.toUsdBase(num)
@@ -945,16 +989,26 @@ fun QuickAddModal(
     }
 }
 
-private fun formatReceiptPreviewAmount(amount: Double, currency: CurrencyCode): String {
-    val formatter = NumberFormat.getNumberInstance(Locale.US).apply {
-        if (currency == CurrencyCode.IDR) {
-            minimumFractionDigits = 0
-            maximumFractionDigits = 0
-        } else {
-            minimumFractionDigits = 2
-            maximumFractionDigits = 2
-        }
+private val previewFormatterIdr = ThreadLocal.withInitial {
+    NumberFormat.getNumberInstance(Locale.US).apply {
+        minimumFractionDigits = 0
+        maximumFractionDigits = 0
     }
-    val formatted = formatter.format(amount)
+}
+
+private val previewFormatterDecimal = ThreadLocal.withInitial {
+    NumberFormat.getNumberInstance(Locale.US).apply {
+        minimumFractionDigits = 2
+        maximumFractionDigits = 2
+    }
+}
+
+private fun formatReceiptPreviewAmount(amount: Double, currency: CurrencyCode): String {
+    val formatter = if (currency == CurrencyCode.IDR) {
+        previewFormatterIdr.get()
+    } else {
+        previewFormatterDecimal.get()
+    }
+    val formatted = formatter?.format(amount) ?: amount.toString()
     return "${currency.symbol}$formatted"
 }

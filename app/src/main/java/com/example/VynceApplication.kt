@@ -29,6 +29,25 @@ class VynceApplication : Application() {
         applicationScope.launch {
             repository.ensureInitialized()
             ReceiptScanner.cleanupStaleTempFiles(applicationContext)
+            CardArtworkStore.pruneUnusedFiles(
+                applicationContext,
+                repository.getReferencedArtworkPaths()
+            )
+            cleanupStaleUpdateApks()
+        }
+    }
+
+    private fun cleanupStaleUpdateApks() {
+        val cutoffMs = System.currentTimeMillis() - 3L * 86_400_000L
+        runCatching {
+            val updatesDir = java.io.File(cacheDir, "updates")
+            if (updatesDir.exists()) {
+                updatesDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.lastModified() < cutoffMs) {
+                        file.delete()
+                    }
+                }
+            }
         }
     }
 

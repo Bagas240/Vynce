@@ -175,4 +175,25 @@ interface VynceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSettings(settings: AppSettingsEntity)
+
+    @Query("SELECT * FROM subscriptions ORDER BY sortOrder ASC, createdAt DESC")
+    fun observeSubscriptions(): Flow<List<SubscriptionEntity>>
+
+    @Query("SELECT * FROM subscriptions ORDER BY sortOrder ASC, createdAt DESC")
+    suspend fun getSubscriptionsOnce(): List<SubscriptionEntity>
+
+    @Query("SELECT * FROM subscriptions WHERE id = :id LIMIT 1")
+    suspend fun getSubscriptionById(id: String): SubscriptionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubscription(subscription: SubscriptionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubscriptions(subscriptions: List<SubscriptionEntity>)
+
+    @Query("DELETE FROM subscriptions WHERE id = :id")
+    suspend fun deleteSubscriptionById(id: String)
+
+    @Query("DELETE FROM subscriptions")
+    suspend fun clearSubscriptions()
 }

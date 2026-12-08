@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,12 +59,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +88,7 @@ import com.example.ui.components.vynceIcon
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 import com.example.ui.theme.resolveContainerAndContentColors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -184,11 +189,24 @@ internal fun AppleWalletDeck(
     }
 
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val cardHeight = 190.dp
     val peekStep = 34.dp
     val fannedStep = 68.dp
     val maxPeekDepth = min(visibleCards.lastIndex, 3)
+    val dropDistancePx = remember(density) { with(density) { 28.dp.toPx() } }
+    val swipeThresholdPx = remember(density) { with(density) { 76.dp.toPx() } }
+    val peekStepPx = remember(density) { with(density) { peekStep.toPx() } }
+    val fannedStepPx = remember(density) { with(density) { fannedStep.toPx() } }
+
+    val latestVisibleCards by rememberUpdatedState(visibleCards)
+    val latestIsFanned by rememberUpdatedState(isFanned)
+    val latestOnSetFanned by rememberUpdatedState(onSetFanned)
+    val latestOnBringToFront by rememberUpdatedState(onBringToFront)
+    val latestOnShuffleFrontToBack by rememberUpdatedState(onShuffleFrontToBack)
+    val latestOnSwapPositions by rememberUpdatedState(onSwapPositions)
+    val latestHapticEnabled by rememberUpdatedState(uiState.settings.hapticFeedback)
 
     val frontCardId = visibleCards.first().id
     var isFrontFlipped by remember(frontCardId) { mutableStateOf(false) }
@@ -201,19 +219,27 @@ internal fun AppleWalletDeck(
     var verticalPullDelta by remember { mutableFloatStateOf(0f) }
     var deckWidthPx by remember { mutableFloatStateOf(0f) }
     var exitingCardId by remember { mutableStateOf<String?>(null) }
+    var activeExitJob by remember { mutableStateOf<Job?>(null) }
     val exitAnimX = remember { Animatable(0f) }
 
     LaunchedEffect(frontCardId) {
-        isSwipingHorizontal = false
-        dragSwipeX = 0f
-        horizontalSwipeOffset.snapTo(0f)
+        if (!isSwipingHorizontal) {
+            dragSwipeX = 0f
+            horizontalSwipeOffset.snapTo(0f)
+        }
     }
 
     LaunchedEffect(filterKey) {
+        activeExitJob?.cancel()
+        activeExitJob = null
         draggingCardId = null
         draggingOffsetY = 0f
         exitingCardId = null
+        isSwipingHorizontal = false
+        dragSwipeX = 0f
         isFrontFlipped = false
+        horizontalSwipeOffset.snapTo(0f)
+        exitAnimX.snapTo(0f)
     }
 
     val totalHeightTarget = if (isFanned) {
@@ -296,14 +322,12 @@ internal fun AppleWalletDeck(
                         }
                     }
 
-                    val targetYPx = with(density) {
-                        if (isFanned) {
-                            val visualSlotFromTop = visibleCards.lastIndex - idx
-                            (visualSlotFromTop * fannedStep.value).dp.toPx()
-                        } else {
-                            val clampedDepth = min(idx, maxPeekDepth)
-                            ((maxPeekDepth - clampedDepth) * peekStep.value).dp.toPx()
-                        }
+                    val targetYPx = if (isFanned) {
+                        val visualSlotFromTop = visibleCards.lastIndex - idx
+                        visualSlotFromTop * fannedStepPx
+                    } else {
+                        val clampedDepth = min(idx, maxPeekDepth)
+                        (maxPeekDepth - clampedDepth) * peekStepPx
                     }
 
                     val targetScale = when {
@@ -343,8 +367,8 @@ internal fun AppleWalletDeck(
                     val flipAngle = animateFloatAsState(
                         targetValue = if (isFront && isFrontFlipped) 180f else 0f,
                         animationSpec = spring(
-                            dampingRatio = 0.78f,
-                            stiffness = Spring.StiffnessLow
+                            dampingRatio = 0.82f,
+                            stiffness = 750f
                         ),
                         label = "cardFlip_${card.id}"
                     )
@@ -358,8 +382,6 @@ internal fun AppleWalletDeck(
                         isFront -> 100f
                         else -> (100 - idx).toFloat()
                     }
-                    val dropDistancePx = remember(density) { with(density) { 28.dp.toPx() } }
-                    val swipeThresholdPx = remember(density) { with(density) { 76.dp.toPx() } }
 
                     val cardModifier = Modifier
                         .fillMaxWidth()
@@ -390,24 +412,24 @@ internal fun AppleWalletDeck(
                             rotationY = flipAngle.value
                             cameraDistance = 14f * density.density
                         }
-                        .pointerInput(card.id, isFront, visibleCards.size) {
+                        .pointerInput(card.id, isFront) {
                             detectTapGestures(
-                                onTap = {
-                                    if (!isFront) {
-                                        onBringToFront(card.id)
-                                        if (isFanned) onSetFanned(false)
+                                onTap = if (!isFront) {
+                                    {
+                                        latestOnBringToFront(card.id)
+                                        if (latestIsFanned) latestOnSetFanned(false)
                                     }
-                                },
-                                onDoubleTap = {
-                                    if (isFront) {
+                                } else null,
+                                onDoubleTap = if (isFront) {
+                                    {
                                         isFrontFlipped = !isFrontFlipped
                                     }
-                                }
+                                } else null
                             )
                         }
                         .then(
                             if (isFront && visibleCards.size > 1) {
-                                Modifier.pointerInput(card.id, visibleCards.size, swipeThresholdPx) {
+                                Modifier.pointerInput(card.id, swipeThresholdPx) {
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         var overSlop = 0f
@@ -416,60 +438,78 @@ internal fun AppleWalletDeck(
                                             overSlop = over
                                         }
                                         if (dragStart != null) {
-                                            dragSwipeX = horizontalSwipeOffset.value + overSlop
+                                            val velocityTracker = VelocityTracker()
+                                            velocityTracker.addPosition(dragStart.uptimeMillis, dragStart.position)
+                                            var didShuffle = false
+                                            var lastSwipeX = horizontalSwipeOffset.value + overSlop
+                                            dragSwipeX = lastSwipeX
                                             isSwipingHorizontal = true
-                                            val completed = horizontalDrag(dragStart.id) { change ->
-                                                val deltaX = change.positionChange().x
-                                                if (deltaX != 0f) {
-                                                    change.consume()
-                                                    dragSwipeX += deltaX
-                                                }
-                                            }
-                                            val finalX = dragSwipeX
-                                            if (completed && abs(finalX) > swipeThresholdPx) {
-                                                // Immediately send card behind the deck without pausing mid-air
-                                                isSwipingHorizontal = false
-                                                dragSwipeX = 0f
-                                                isFrontFlipped = false
-                                                val movedCardId = card.id
-                                                exitingCardId = movedCardId
-                                                scope.launch {
-                                                    horizontalSwipeOffset.snapTo(0f)
-                                                    exitAnimX.snapTo(finalX)
-                                                }
-                                                onShuffleFrontToBack(movedCardId)
-                                                scope.launch {
-                                                    val sign = if (finalX >= 0f) 1f else -1f
-                                                    val peakClearance = (deckWidthPx * 0.42f).coerceAtLeast(180f)
-                                                    if (abs(finalX) < peakClearance) {
-                                                        exitAnimX.animateTo(
-                                                            targetValue = sign * peakClearance,
-                                                            animationSpec = tween(durationMillis = 85)
-                                                        )
-                                                    }
-                                                    exitAnimX.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = spring(
-                                                            dampingRatio = 0.84f,
-                                                            stiffness = Spring.StiffnessMedium
-                                                        )
-                                                    )
-                                                    if (exitingCardId == movedCardId) {
-                                                        exitingCardId = null
+                                            try {
+                                                val completed = horizontalDrag(dragStart.id) { change ->
+                                                    val deltaX = change.positionChange().x
+                                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                    if (deltaX != 0f) {
+                                                        change.consume()
+                                                        lastSwipeX += deltaX
+                                                        dragSwipeX = lastSwipeX
                                                     }
                                                 }
-                                            } else {
-                                                scope.launch {
-                                                    horizontalSwipeOffset.snapTo(finalX)
+                                                val velocityX = velocityTracker.calculateVelocity().x
+                                                val finalX = lastSwipeX
+                                                val enoughDistance = abs(finalX) > swipeThresholdPx
+                                                val enoughFlick = abs(velocityX) > 650f && abs(finalX) > swipeThresholdPx * 0.35f
+                                                if (completed && (enoughDistance || enoughFlick)) {
+                                                    didShuffle = true
+                                                    val movedCardId = card.id
                                                     isSwipingHorizontal = false
                                                     dragSwipeX = 0f
-                                                    horizontalSwipeOffset.animateTo(
-                                                        0f,
-                                                        spring(
-                                                            dampingRatio = 0.72f,
-                                                            stiffness = Spring.StiffnessMediumLow
+                                                    isFrontFlipped = false
+                                                    activeExitJob?.cancel()
+                                                    activeExitJob = scope.launch {
+                                                        exitingCardId = movedCardId
+                                                        exitAnimX.snapTo(finalX)
+                                                        horizontalSwipeOffset.snapTo(0f)
+                                                        latestOnShuffleFrontToBack(movedCardId)
+                                                        try {
+                                                            val sign = if (finalX != 0f) {
+                                                                if (finalX > 0f) 1f else -1f
+                                                            } else if (velocityX >= 0f) 1f else -1f
+                                                            val peakClearance = (deckWidthPx * 0.46f).coerceAtLeast(195f)
+                                                            if (abs(finalX) < peakClearance) {
+                                                                exitAnimX.animateTo(
+                                                                    targetValue = sign * peakClearance,
+                                                                    animationSpec = tween(durationMillis = 75)
+                                                                )
+                                                            }
+                                                            exitAnimX.animateTo(
+                                                                targetValue = 0f,
+                                                                animationSpec = spring(
+                                                                    dampingRatio = 0.85f,
+                                                                    stiffness = Spring.StiffnessMedium
+                                                                )
+                                                            )
+                                                        } finally {
+                                                            if (exitingCardId == movedCardId) {
+                                                                exitingCardId = null
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } finally {
+                                                if (!didShuffle) {
+                                                    val snapBackFrom = dragSwipeX
+                                                    isSwipingHorizontal = false
+                                                    dragSwipeX = 0f
+                                                    scope.launch {
+                                                        horizontalSwipeOffset.snapTo(snapBackFrom)
+                                                        horizontalSwipeOffset.animateTo(
+                                                            0f,
+                                                            spring(
+                                                                dampingRatio = 0.78f,
+                                                                stiffness = Spring.StiffnessMedium
+                                                            )
                                                         )
-                                                    )
+                                                    }
                                                 }
                                             }
                                         }
@@ -479,46 +519,63 @@ internal fun AppleWalletDeck(
                                 Modifier
                             }
                         )
-                        .pointerInput(card.id, visibleCards.size, isFanned) {
-                            if (visibleCards.size > 1) {
-                                val stepPx = with(density) { (if (isFanned) 62.dp else 32.dp).toPx() }
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = {
-                                        draggingCardId = card.id
-                                        draggingOffsetY = 0f
-                                    },
-                                    onDragEnd = {
-                                        draggingCardId = null
-                                        draggingOffsetY = 0f
-                                    },
-                                    onDragCancel = {
-                                        draggingCardId = null
-                                        draggingOffsetY = 0f
+                        .pointerInput(card.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    if (latestVisibleCards.size <= 1) return@detectDragGesturesAfterLongPress
+                                    if (latestHapticEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
-                                ) { change, dragAmount ->
-                                    change.consume()
-                                    draggingOffsetY += dragAmount.y
-                                    val currentVisibleIndex = visibleCards.indexOfFirst { it.id == card.id }
-                                    if (currentVisibleIndex >= 0) {
-                                        if (draggingOffsetY < -stepPx && currentVisibleIndex < visibleCards.lastIndex) {
-                                            onSwapPositions(currentVisibleIndex, currentVisibleIndex + 1)
-                                            draggingOffsetY += stepPx
-                                        } else if (draggingOffsetY > stepPx && currentVisibleIndex > 0) {
-                                            onSwapPositions(currentVisibleIndex, currentVisibleIndex - 1)
-                                            draggingOffsetY -= stepPx
-                                        }
+                                    draggingCardId = card.id
+                                    draggingOffsetY = 0f
+                                },
+                                onDragEnd = {
+                                    val finalPull = draggingOffsetY
+                                    val pullToFrontPx = with(density) { (if (latestIsFanned) 86.dp else 44.dp).toPx() }
+                                    val currentIdx = latestVisibleCards.indexOfFirst { it.id == card.id }
+                                    if (currentIdx > 0 && finalPull > pullToFrontPx) {
+                                        latestOnBringToFront(card.id)
+                                    }
+                                    draggingCardId = null
+                                    draggingOffsetY = 0f
+                                },
+                                onDragCancel = {
+                                    draggingCardId = null
+                                    draggingOffsetY = 0f
+                                }
+                            ) { change, dragAmount ->
+                                val cardsList = latestVisibleCards
+                                if (cardsList.size <= 1) return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                draggingOffsetY += dragAmount.y
+                                val stepPx = with(density) { (if (latestIsFanned) 58.dp else 28.dp).toPx() }
+                                val currentVisibleIndex = cardsList.indexOfFirst { it.id == card.id }
+                                if (currentVisibleIndex >= 0) {
+                                    if (draggingOffsetY < -stepPx && currentVisibleIndex < cardsList.lastIndex) {
+                                        latestOnSwapPositions(currentVisibleIndex, currentVisibleIndex + 1)
+                                        draggingOffsetY += stepPx
+                                    } else if (draggingOffsetY > stepPx && currentVisibleIndex > 0) {
+                                        latestOnSwapPositions(currentVisibleIndex, currentVisibleIndex - 1)
+                                        draggingOffsetY -= stepPx
                                     }
                                 }
                             }
                         }
                         .testTag("wallet_stack_card_${card.id}")
 
-                    val cardBrush = remember(bgColor) {
-                        val gradientTop = lerp(bgColor, Color.White, 0.14f)
-                        val gradientBottom = lerp(bgColor, Color(0xFF0A2A4A), 0.06f)
-                        Brush.linearGradient(
-                            colors = listOf(gradientTop, bgColor, gradientBottom)
-                        )
+                    val isDark = VynceTheme.colors.isDark
+                    val cardBrush = remember(bgColor, isDark) {
+                        if (isDark) {
+                            val top = lerp(bgColor, Color.White, 0.02f)
+                            val bottom = lerp(bgColor, Color(0xFF0B0E14), 0.08f)
+                            Brush.verticalGradient(colors = listOf(top, bgColor, bottom))
+                        } else {
+                            val gradientTop = lerp(bgColor, Color.White, 0.14f)
+                            val gradientBottom = lerp(bgColor, Color(0xFF0A2A4A), 0.06f)
+                            Brush.linearGradient(
+                                colors = listOf(gradientTop, bgColor, gradientBottom)
+                            )
+                        }
                     }
 
                     val customArtwork = rememberCardArtwork(card.customImagePath)
@@ -534,7 +591,12 @@ internal fun AppleWalletDeck(
                         color = Color.Transparent,
                         contentColor = frontFgColor,
                         shadowElevation = if (isDraggingThis) 14.dp else if (isFront) 8.dp else 2.dp,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+                        border = BorderStroke(
+                            1.dp,
+                            if (card.frozen) Color(0xFF93C5FD).copy(alpha = 0.55f)
+                            else if (isDark) Color.White.copy(alpha = 0.14f)
+                            else Color.White.copy(alpha = 0.28f)
+                        )
                     ) {
                         Box(
                             modifier = Modifier
@@ -589,20 +651,35 @@ internal fun AppleWalletDeck(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
-                                                imageVector = vynceIcon(card.icon),
+                                                imageVector = vynceIcon(if (card.frozen) "lock" else card.icon),
                                                 contentDescription = null,
                                                 tint = frontFgColor,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
-                                                text = card.title + if (card.frozen) " (Frozen)" else "",
+                                                text = card.title,
                                                 style = MaterialTheme.typography.titleMedium.copy(
                                                     shadow = artworkTextShadow
                                                 ),
                                                 color = frontFgColor,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
                                             )
+                                            if (card.frozen) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color(0xFF0F172A).copy(alpha = 0.72f),
+                                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.35f))
+                                                ) {
+                                                    Text(
+                                                        text = "FROZEN",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                         Text(
                                             text = displayBalance,
@@ -644,7 +721,7 @@ internal fun AppleWalletDeck(
                                                         border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.32f))
                                                     ) {
                                                         Text(
-                                                            text = card.change,
+                                                            text = if (card.frozen) "Terkunci · Frozen" else card.change,
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 fontFeatureSettings = "tnum",
                                                                 shadow = artworkTextShadow

@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,10 +52,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +75,7 @@ import com.example.ui.components.vynceIcon
 import com.example.ui.theme.MonoTextStyle
 import com.example.ui.theme.VynceTheme
 import com.example.ui.theme.containerAndContentColors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -127,11 +132,20 @@ internal fun SavingPotDeck(
     }
 
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val cardHeight = 190.dp
     val peekStep = 34.dp
     val fannedStep = 68.dp
     val maxPeekDepth = min(visiblePots.lastIndex, 3)
+
+    val latestVisiblePots by rememberUpdatedState(visiblePots)
+    val latestIsFanned by rememberUpdatedState(isFanned)
+    val latestOnSetFanned by rememberUpdatedState(onSetFanned)
+    val latestOnBringToFront by rememberUpdatedState(onBringToFront)
+    val latestOnShuffleFrontToBack by rememberUpdatedState(onShuffleFrontToBack)
+    val latestOnSwapPositions by rememberUpdatedState(onSwapPositions)
+    val latestHapticEnabled by rememberUpdatedState(uiState.settings.hapticFeedback)
 
     val frontPotId = visiblePots.first().id
     var isFrontFlipped by remember(frontPotId) { mutableStateOf(false) }
@@ -144,12 +158,14 @@ internal fun SavingPotDeck(
     var verticalPullDelta by remember { mutableFloatStateOf(0f) }
     var deckWidthPx by remember { mutableFloatStateOf(0f) }
     var exitingPotId by remember { mutableStateOf<String?>(null) }
+    var activeExitJob by remember { mutableStateOf<Job?>(null) }
     val exitAnimX = remember { Animatable(0f) }
 
     LaunchedEffect(frontPotId) {
-        isSwipingHorizontal = false
-        dragSwipeX = 0f
-        horizontalSwipeOffset.snapTo(0f)
+        if (!isSwipingHorizontal) {
+            dragSwipeX = 0f
+            horizontalSwipeOffset.snapTo(0f)
+        }
     }
 
     val totalHeightTarget = if (isFanned) {
@@ -282,8 +298,8 @@ internal fun SavingPotDeck(
                     val flipAngle = animateFloatAsState(
                         targetValue = if (isFront && isFrontFlipped) 180f else 0f,
                         animationSpec = spring(
-                            dampingRatio = 0.78f,
-                            stiffness = Spring.StiffnessLow
+                            dampingRatio = 0.82f,
+                            stiffness = 750f
                         ),
                         label = "potCardFlip_${pot.id}"
                     )
@@ -329,24 +345,24 @@ internal fun SavingPotDeck(
                             rotationY = flipAngle.value
                             cameraDistance = 14f * density.density
                         }
-                        .pointerInput(pot.id, isFront, visiblePots.size) {
+                        .pointerInput(pot.id, isFront) {
                             detectTapGestures(
-                                onTap = {
-                                    if (!isFront) {
-                                        onBringToFront(pot.id)
-                                        if (isFanned) onSetFanned(false)
+                                onTap = if (!isFront) {
+                                    {
+                                        latestOnBringToFront(pot.id)
+                                        if (latestIsFanned) latestOnSetFanned(false)
                                     }
-                                },
-                                onDoubleTap = {
-                                    if (isFront) {
+                                } else null,
+                                onDoubleTap = if (isFront) {
+                                    {
                                         isFrontFlipped = !isFrontFlipped
                                     }
-                                }
+                                } else null
                             )
                         }
                         .then(
                             if (isFront && visiblePots.size > 1) {
-                                Modifier.pointerInput(pot.id, visiblePots.size, swipeThresholdPx) {
+                                Modifier.pointerInput(pot.id, swipeThresholdPx) {
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         var overSlop = 0f
@@ -355,59 +371,78 @@ internal fun SavingPotDeck(
                                             overSlop = over
                                         }
                                         if (dragStart != null) {
-                                            dragSwipeX = horizontalSwipeOffset.value + overSlop
+                                            val velocityTracker = VelocityTracker()
+                                            velocityTracker.addPosition(dragStart.uptimeMillis, dragStart.position)
+                                            var didShuffle = false
+                                            var lastSwipeX = horizontalSwipeOffset.value + overSlop
+                                            dragSwipeX = lastSwipeX
                                             isSwipingHorizontal = true
-                                            val completed = horizontalDrag(dragStart.id) { change ->
-                                                val deltaX = change.positionChange().x
-                                                if (deltaX != 0f) {
-                                                    change.consume()
-                                                    dragSwipeX += deltaX
-                                                }
-                                            }
-                                            val finalX = dragSwipeX
-                                            if (completed && abs(finalX) > swipeThresholdPx) {
-                                                isSwipingHorizontal = false
-                                                dragSwipeX = 0f
-                                                isFrontFlipped = false
-                                                val movedPotId = pot.id
-                                                exitingPotId = movedPotId
-                                                scope.launch {
-                                                    horizontalSwipeOffset.snapTo(0f)
-                                                    exitAnimX.snapTo(finalX)
-                                                }
-                                                onShuffleFrontToBack(movedPotId)
-                                                scope.launch {
-                                                    val sign = if (finalX >= 0f) 1f else -1f
-                                                    val peakClearance = (deckWidthPx * 0.42f).coerceAtLeast(180f)
-                                                    if (abs(finalX) < peakClearance) {
-                                                        exitAnimX.animateTo(
-                                                            targetValue = sign * peakClearance,
-                                                            animationSpec = tween(durationMillis = 85)
-                                                        )
-                                                    }
-                                                    exitAnimX.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = spring(
-                                                            dampingRatio = 0.84f,
-                                                            stiffness = Spring.StiffnessMedium
-                                                        )
-                                                    )
-                                                    if (exitingPotId == movedPotId) {
-                                                        exitingPotId = null
+                                            try {
+                                                val completed = horizontalDrag(dragStart.id) { change ->
+                                                    val deltaX = change.positionChange().x
+                                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                    if (deltaX != 0f) {
+                                                        change.consume()
+                                                        lastSwipeX += deltaX
+                                                        dragSwipeX = lastSwipeX
                                                     }
                                                 }
-                                            } else {
-                                                scope.launch {
-                                                    horizontalSwipeOffset.snapTo(finalX)
+                                                val velocityX = velocityTracker.calculateVelocity().x
+                                                val finalX = lastSwipeX
+                                                val enoughDistance = abs(finalX) > swipeThresholdPx
+                                                val enoughFlick = abs(velocityX) > 650f && abs(finalX) > swipeThresholdPx * 0.35f
+                                                if (completed && (enoughDistance || enoughFlick)) {
+                                                    didShuffle = true
+                                                    val movedPotId = pot.id
                                                     isSwipingHorizontal = false
                                                     dragSwipeX = 0f
-                                                    horizontalSwipeOffset.animateTo(
-                                                        0f,
-                                                        spring(
-                                                            dampingRatio = 0.72f,
-                                                            stiffness = Spring.StiffnessMediumLow
+                                                    isFrontFlipped = false
+                                                    activeExitJob?.cancel()
+                                                    activeExitJob = scope.launch {
+                                                        exitingPotId = movedPotId
+                                                        exitAnimX.snapTo(finalX)
+                                                        horizontalSwipeOffset.snapTo(0f)
+                                                        latestOnShuffleFrontToBack(movedPotId)
+                                                        try {
+                                                            val sign = if (finalX != 0f) {
+                                                                if (finalX > 0f) 1f else -1f
+                                                            } else if (velocityX >= 0f) 1f else -1f
+                                                            val peakClearance = (deckWidthPx * 0.46f).coerceAtLeast(195f)
+                                                            if (abs(finalX) < peakClearance) {
+                                                                exitAnimX.animateTo(
+                                                                    targetValue = sign * peakClearance,
+                                                                    animationSpec = tween(durationMillis = 75)
+                                                                )
+                                                            }
+                                                            exitAnimX.animateTo(
+                                                                targetValue = 0f,
+                                                                animationSpec = spring(
+                                                                    dampingRatio = 0.85f,
+                                                                    stiffness = Spring.StiffnessMedium
+                                                                )
+                                                            )
+                                                        } finally {
+                                                            if (exitingPotId == movedPotId) {
+                                                                exitingPotId = null
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } finally {
+                                                if (!didShuffle) {
+                                                    val snapBackFrom = dragSwipeX
+                                                    isSwipingHorizontal = false
+                                                    dragSwipeX = 0f
+                                                    scope.launch {
+                                                        horizontalSwipeOffset.snapTo(snapBackFrom)
+                                                        horizontalSwipeOffset.animateTo(
+                                                            0f,
+                                                            spring(
+                                                                dampingRatio = 0.78f,
+                                                                stiffness = Spring.StiffnessMedium
+                                                            )
                                                         )
-                                                    )
+                                                    }
                                                 }
                                             }
                                         }
@@ -417,46 +452,63 @@ internal fun SavingPotDeck(
                                 Modifier
                             }
                         )
-                        .pointerInput(pot.id, visiblePots.size, isFanned) {
-                            if (visiblePots.size > 1) {
-                                val stepPx = with(density) { (if (isFanned) 62.dp else 32.dp).toPx() }
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = {
-                                        draggingPotId = pot.id
-                                        draggingOffsetY = 0f
-                                    },
-                                    onDragEnd = {
-                                        draggingPotId = null
-                                        draggingOffsetY = 0f
-                                    },
-                                    onDragCancel = {
-                                        draggingPotId = null
-                                        draggingOffsetY = 0f
+                        .pointerInput(pot.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    if (latestVisiblePots.size <= 1) return@detectDragGesturesAfterLongPress
+                                    if (latestHapticEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
-                                ) { change, dragAmount ->
-                                    change.consume()
-                                    draggingOffsetY += dragAmount.y
-                                    val currentVisibleIndex = visiblePots.indexOfFirst { it.id == pot.id }
-                                    if (currentVisibleIndex >= 0) {
-                                        if (draggingOffsetY < -stepPx && currentVisibleIndex < visiblePots.lastIndex) {
-                                            onSwapPositions(currentVisibleIndex, currentVisibleIndex + 1)
-                                            draggingOffsetY += stepPx
-                                        } else if (draggingOffsetY > stepPx && currentVisibleIndex > 0) {
-                                            onSwapPositions(currentVisibleIndex, currentVisibleIndex - 1)
-                                            draggingOffsetY -= stepPx
-                                        }
+                                    draggingPotId = pot.id
+                                    draggingOffsetY = 0f
+                                },
+                                onDragEnd = {
+                                    val finalPull = draggingOffsetY
+                                    val pullToFrontPx = with(density) { (if (latestIsFanned) 86.dp else 44.dp).toPx() }
+                                    val currentIdx = latestVisiblePots.indexOfFirst { it.id == pot.id }
+                                    if (currentIdx > 0 && finalPull > pullToFrontPx) {
+                                        latestOnBringToFront(pot.id)
+                                    }
+                                    draggingPotId = null
+                                    draggingOffsetY = 0f
+                                },
+                                onDragCancel = {
+                                    draggingPotId = null
+                                    draggingOffsetY = 0f
+                                }
+                            ) { change, dragAmount ->
+                                val potsList = latestVisiblePots
+                                if (potsList.size <= 1) return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                draggingOffsetY += dragAmount.y
+                                val stepPx = with(density) { (if (latestIsFanned) 58.dp else 28.dp).toPx() }
+                                val currentVisibleIndex = potsList.indexOfFirst { it.id == pot.id }
+                                if (currentVisibleIndex >= 0) {
+                                    if (draggingOffsetY < -stepPx && currentVisibleIndex < potsList.lastIndex) {
+                                        latestOnSwapPositions(currentVisibleIndex, currentVisibleIndex + 1)
+                                        draggingOffsetY += stepPx
+                                    } else if (draggingOffsetY > stepPx && currentVisibleIndex > 0) {
+                                        latestOnSwapPositions(currentVisibleIndex, currentVisibleIndex - 1)
+                                        draggingOffsetY -= stepPx
                                     }
                                 }
                             }
                         }
                         .testTag("savings_stack_card_${pot.id}")
 
-                    val cardBrush = remember(bgColor) {
-                        val gradientTop = lerp(bgColor, Color.White, 0.14f)
-                        val gradientBottom = lerp(bgColor, Color(0xFF0A2A4A), 0.06f)
-                        Brush.linearGradient(
-                            colors = listOf(gradientTop, bgColor, gradientBottom)
-                        )
+                    val isDark = VynceTheme.colors.isDark
+                    val cardBrush = remember(bgColor, isDark) {
+                        if (isDark) {
+                            val top = lerp(bgColor, Color.White, 0.02f)
+                            val bottom = lerp(bgColor, Color(0xFF0B0E14), 0.08f)
+                            Brush.verticalGradient(colors = listOf(top, bgColor, bottom))
+                        } else {
+                            val gradientTop = lerp(bgColor, Color.White, 0.14f)
+                            val gradientBottom = lerp(bgColor, Color(0xFF0A2A4A), 0.06f)
+                            Brush.linearGradient(
+                                colors = listOf(gradientTop, bgColor, gradientBottom)
+                            )
+                        }
                     }
 
                     Surface(
@@ -465,7 +517,7 @@ internal fun SavingPotDeck(
                         color = Color.Transparent,
                         contentColor = fgColor,
                         shadowElevation = if (isDraggingThis) 14.dp else if (isFront) 8.dp else 2.dp,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+                        border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.28f))
                     ) {
                         Box(
                             modifier = Modifier

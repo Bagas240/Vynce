@@ -1,16 +1,20 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,32 +45,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.VynceRepository
+import com.example.model.StreakLevelMeta
 import com.example.model.StreakTier
 import com.example.ui.theme.VynceTheme
-
-private data class FlameStageMeta(
-    val id: String,
-    val tier: StreakTier,
-    val title: String,
-    val levelTag: String,
-    val minDays: Int
-)
-
-private val FLAME_EVOLUTION_STAGES = listOf(
-    FlameStageMeta("ember", StreakTier.EMBER, "Percik", "Lv1", 1),
-    FlameStageMeta("flare", StreakTier.FLARE, "Kilat", "Lv2", 2),
-    FlameStageMeta("blaze", StreakTier.BLAZE, "Blaze", "Lv3", 3),
-    FlameStageMeta("torch", StreakTier.TORCH, "Obor", "Lv4", 5),
-    FlameStageMeta("plasma", StreakTier.PLASMA, "Ksatria", "Lv5", 7),
-    FlameStageMeta("inferno", StreakTier.INFERNO, "Inferno", "Lv6", 10),
-    FlameStageMeta("obsidian", StreakTier.OBSIDIAN, "Raja", "Lv7", 14),
-    FlameStageMeta("aurora", StreakTier.AURORA, "Aurora", "Lv8", 21),
-    FlameStageMeta("nova", StreakTier.NOVA, "Nova", "Lv9", 30),
-    FlameStageMeta("solaris", StreakTier.SOLARIS, "Solaris", "Lv10", 45)
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,16 +71,23 @@ fun StreakModal(
     val effectiveDays = checkResult.streakDays
     val isToleranceFrozen = checkResult.status == VynceRepository.StreakEvaluationStatus.TOLERANCE_FROZEN
     val currentTier = StreakTier.fromDays(effectiveDays)
-    val currentStageIndex = FLAME_EVOLUTION_STAGES.indexOfLast { effectiveDays >= it.minDays }
-    val nextStageIdx = FLAME_EVOLUTION_STAGES.indexOfFirst { it.minDays > effectiveDays }
-    val nextStage = FLAME_EVOLUTION_STAGES.getOrNull(nextStageIdx)
+    val currentMeta = remember(effectiveDays) { StreakLevelMeta.fromDays(effectiveDays) }
+    var previewLevel by remember(open) { mutableStateOf<Int?>(null) }
+    val previewMeta = remember(previewLevel) {
+        previewLevel?.let { StreakLevelMeta.fromLevel(it) }
+    }
+    val shownMeta = previewMeta ?: currentMeta
+
+    val nextStageIdx = StreakLevelMeta.LEVELS_30.indexOfFirst { it.minDays > effectiveDays }
+    val nextStage = StreakLevelMeta.LEVELS_30.getOrNull(nextStageIdx)
     val nextProgress = if (nextStage == null) {
         1f
     } else {
-        val prevMin = if (nextStageIdx > 0) FLAME_EVOLUTION_STAGES[nextStageIdx - 1].minDays else 0
+        val prevMin = if (nextStageIdx > 0) StreakLevelMeta.LEVELS_30[nextStageIdx - 1].minDays else 0
         val span = (nextStage.minDays - prevMin).coerceAtLeast(1)
-        ((effectiveDays - prevMin).toFloat() / span.toFloat()).coerceIn(0.08f, 1f)
+        ((effectiveDays - prevMin).toFloat() / span.toFloat()).coerceIn(0.06f, 1f)
     }
+    val unlockedCount = StreakLevelMeta.LEVELS_30.count { effectiveDays >= it.minDays }
     val isDark = VynceTheme.colors.isDark
 
     ModalBottomSheet(
@@ -108,7 +104,6 @@ fun StreakModal(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Top bar matching crisp mascot view header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -139,9 +134,24 @@ fun StreakModal(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+
+                Surface(
+                    shape = CircleShape,
+                    color = VynceTheme.colors.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        text = "$unlockedCount / 30 Terbuka",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
             }
 
-            // Hero streak number + HARI STREAK pill
             Row(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -171,11 +181,10 @@ fun StreakModal(
                 }
             }
 
-            // Structured info rows inspired by screenshot #3
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StreakMetaRow(
-                    label = "Tahap",
-                    value = streakStageCode(effectiveDays, currentTier)
+                    label = "Level",
+                    value = streakLevelCode(shownMeta)
                 )
                 StreakMetaRow(
                     label = "Kondisi",
@@ -184,18 +193,18 @@ fun StreakModal(
                 StreakMetaRow(
                     label = "Target",
                     value = if (nextStage != null) {
-                        "${(nextStage.minDays - effectiveDays).coerceAtLeast(1)} hari menuju ${nextStage.title}"
+                        "${(nextStage.minDays - effectiveDays).coerceAtLeast(1)} hari menuju Lv${nextStage.level} ${nextStage.title}"
                     } else {
-                        "Semua tahap terbuka"
+                        "Semua 30 level terbuka"
                     }
                 )
             }
 
-            // Pixel-grid stage backdrop + speech bubble + animated pixel flame mascot
+            // Stage backdrop + speech bubble + animated pixel character / wobbling egg
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(258.dp),
+                    .height(256.dp),
                 contentAlignment = Alignment.Center
             ) {
                 val pixelBlockColor = if (isDark) {
@@ -204,7 +213,7 @@ fun StreakModal(
                     VynceTheme.colors.accent.copy(alpha = 0.12f)
                 }
                 Canvas(modifier = Modifier.matchParentSize()) {
-                    val block = 26.dp.toPx()
+                    val block = 24.dp.toPx()
                     val blocks = listOf(
                         Offset(size.width * 0.14f, size.height * 0.44f),
                         Offset(size.width * 0.28f, size.height * 0.30f),
@@ -226,7 +235,6 @@ fun StreakModal(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Speech bubble pointing toward the flame character
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -235,7 +243,11 @@ fun StreakModal(
                             shadowElevation = 2.dp
                         ) {
                             Text(
-                                text = streakSpeechBubbleText(effectiveDays, isToleranceFrozen = isToleranceFrozen),
+                                text = streakSpeechBubbleText(
+                                    days = effectiveDays,
+                                    isToleranceFrozen = isToleranceFrozen,
+                                    previewMeta = previewMeta
+                                ),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
@@ -253,16 +265,23 @@ fun StreakModal(
                         }
                     }
 
-                    StreakFlameCharacter(
-                        days = effectiveDays,
-                        tier = currentTier,
-                        modifier = Modifier.size(134.dp),
-                        animate = true
-                    )
+                    AnimatedContent(
+                        targetState = shownMeta.level,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "streakHeroCharacter"
+                    ) { targetLv ->
+                        StreakFlameCharacter(
+                            days = if (previewMeta != null) previewMeta.minDays else effectiveDays,
+                            tier = shownMeta.tier,
+                            levelOverride = if (targetLv == 0) 0 else targetLv,
+                            modifier = Modifier.size(134.dp),
+                            animate = true
+                        )
+                    }
                 }
             }
 
-            // Bottom 10-character evolution track (two balanced rows of 5)
+            // Interactive 30-level progression grid (5 columns x 6 rows)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -270,84 +289,123 @@ fun StreakModal(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    val stageRows = FLAME_EVOLUTION_STAGES.chunked(5)
-                    stageRows.forEachIndexed { rowIdx, rowStages ->
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp)
-                                    .offset(y = 22.dp)
-                                    .height(2.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Evolusi 30 Level",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Text(
+                                text = if (previewMeta != null) {
+                                    "Menampilkan pratinjau Lv${previewMeta.level} · ketuk lagi untuk kembali"
+                                } else {
+                                    "Ketuk level mana saja untuk pratinjau karakter"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (previewMeta != null) {
+                            Surface(
+                                onClick = { previewLevel = null },
+                                shape = CircleShape,
+                                color = VynceTheme.colors.surfaceContainer
                             ) {
-                                rowStages.forEachIndexed { colIdx, stage ->
-                                    val globalIdx = rowIdx * 5 + colIdx
-                                    val unlocked = effectiveDays >= stage.minDays
-                                    val isCurrent = globalIdx == currentStageIndex
-                                    val tierTag = "streak_tier_${stage.id}"
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag(tierTag),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (unlocked) VynceTheme.colors.surfaceContainer
-                                                    else VynceTheme.colors.surfaceContainerHigh.copy(alpha = 0.6f)
-                                                )
-                                                .then(
-                                                    if (isCurrent) {
-                                                        Modifier.border(
-                                                            width = 2.dp,
-                                                            color = VynceTheme.colors.accent,
-                                                            shape = CircleShape
-                                                        )
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            StreakFlameCharacter(
-                                                days = stage.minDays,
-                                                tier = stage.tier,
-                                                modifier = Modifier.size(30.dp),
-                                                compact = true,
-                                                animate = false,
-                                                silhouette = !unlocked
-                                            )
-                                        }
+                                Text(
+                                    text = "Reset",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = VynceTheme.colors.accent,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
 
-                                        Text(
-                                            text = stage.title,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                    val levelRows = remember { StreakLevelMeta.LEVELS_30.chunked(5) }
+                    levelRows.forEach { rowStages ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowStages.forEach { stage ->
+                                val unlocked = effectiveDays >= stage.minDays
+                                val isCurrent = stage.level == currentMeta.level
+                                val isPreviewed = stage.level == previewLevel
+                                val accentColor = Color(stage.mainHex)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            previewLevel = if (previewLevel == stage.level) null else stage.level
+                                        }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("streak_level_${stage.level}"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    isPreviewed -> accentColor.copy(alpha = 0.20f)
+                                                    unlocked -> VynceTheme.colors.surfaceContainer
+                                                    else -> VynceTheme.colors.surfaceContainerHigh.copy(alpha = 0.55f)
+                                                }
+                                            )
+                                            .then(
+                                                when {
+                                                    isPreviewed -> Modifier.border(2.dp, accentColor, CircleShape)
+                                                    isCurrent -> Modifier.border(2.dp, VynceTheme.colors.accent, CircleShape)
+                                                    else -> Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), CircleShape)
+                                                }
                                             ),
-                                            color = if (unlocked) MaterialTheme.colorScheme.onSurface
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = stage.levelTag,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        StreakFlameCharacter(
+                                            days = stage.minDays,
+                                            tier = stage.tier,
+                                            levelOverride = stage.level,
+                                            modifier = Modifier.size(28.dp),
+                                            compact = true,
+                                            animate = false,
+                                            silhouette = !unlocked && !isPreviewed
                                         )
                                     }
+
+                                    Text(
+                                        text = "Lv${stage.level}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (isCurrent || isPreviewed) FontWeight.Bold else FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = when {
+                                            isPreviewed -> accentColor
+                                            unlocked -> MaterialTheme.colorScheme.onSurface
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "${stage.minDays}h",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.sp,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -356,9 +414,9 @@ fun StreakModal(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = if (nextStage != null) {
-                                "${(nextStage.minDays - effectiveDays).coerceAtLeast(1)} hari menuju ${nextStage.title} (${nextStage.levelTag})"
+                                "${(nextStage.minDays - effectiveDays).coerceAtLeast(1)} hari menuju Lv${nextStage.level} ${nextStage.title} (${nextStage.minDays} hari)"
                             } else {
-                                "Semua 10 karakter streak terbuka · $effectiveDays hari"
+                                "Semua 30 level streak terbuka · $effectiveDays hari"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

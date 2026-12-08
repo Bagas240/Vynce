@@ -135,21 +135,21 @@ fun TransactionDetailModal(
 
     val cards = uiState.cards
     val primaryCurrency = uiState.settings.primaryCurrency
-    val nowMs = remember(transaction.id, transaction.createdAtMillis) { System.currentTimeMillis() }
-    val canEdit = transaction.isEditableAt(nowMs) && cards.isNotEmpty()
-    val remainingLabel = remember(transaction.id, nowMs) {
-        formatRemainingEditWindow(transaction.remainingEditMillisAt(nowMs))
-    }
-
-    var isEditing by remember(transaction.id) { mutableStateOf(false) }
-    var deleteConfirmOpen by remember(transaction.id) { mutableStateOf(false) }
-
     val sourceCard = remember(transaction.cardId, cards) {
         cards.firstOrNull { it.id == transaction.cardId }
     }
     val destCard = remember(transaction.toCardId, cards) {
         transaction.toCardId?.let { id -> cards.firstOrNull { it.id == id } }
     }
+    val linkedCardFrozen = sourceCard?.frozen == true || destCard?.frozen == true
+    val nowMs = remember(transaction.id) { System.currentTimeMillis() }
+    val canEdit = transaction.isEditableAt(nowMs) && cards.isNotEmpty() && !linkedCardFrozen
+    val remainingLabel = remember(transaction.id, nowMs) {
+        formatRemainingEditWindow(transaction.remainingEditMillisAt(nowMs))
+    }
+
+    var isEditing by remember(transaction.id) { mutableStateOf(false) }
+    var deleteConfirmOpen by remember(transaction.id) { mutableStateOf(false) }
     val dateLabel = remember(transaction.id, transaction.createdAtMillis, transaction.timestamp) {
         formatTxDateLabel(transaction)
     }
@@ -193,9 +193,10 @@ fun TransactionDetailModal(
                     dateLabel = dateLabel,
                     timeLabel = timeLabel,
                     canEdit = canEdit,
+                    linkedCardFrozen = linkedCardFrozen,
                     remainingLabel = remainingLabel,
                     onStartEdit = { if (canEdit) isEditing = true },
-                    onRequestDelete = { deleteConfirmOpen = true }
+                    onRequestDelete = { if (!linkedCardFrozen) deleteConfirmOpen = true }
                 )
             } else {
                 TransactionEditForm(
@@ -277,6 +278,7 @@ private fun TransactionStatementContent(
     dateLabel: String,
     timeLabel: String,
     canEdit: Boolean,
+    linkedCardFrozen: Boolean,
     remainingLabel: String,
     onStartEdit: () -> Unit,
     onRequestDelete: () -> Unit
@@ -490,13 +492,13 @@ private fun TransactionStatementContent(
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = if (canEdit) {
-                    "Edit tersedia $remainingLabel lagi (batas 24 jam). Hari & tanggal terkunci."
-                } else {
-                    "Edit transaksi terkunci karena sudah melewati batas waktu 24 jam."
+                text = when {
+                    linkedCardFrozen -> "Transaksi ini terhubung ke kartu yang dibekukan (Frozen). Edit dan hapus dikunci sampai kartu dibuka."
+                    canEdit -> "Edit tersedia $remainingLabel lagi (batas 24 jam). Hari & tanggal terkunci."
+                    else -> "Edit transaksi terkunci karena sudah melewati batas waktu 24 jam."
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (linkedCardFrozen) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -519,26 +521,30 @@ private fun TransactionStatementContent(
 
         Surface(
             onClick = onRequestDelete,
+            enabled = !linkedCardFrozen,
             modifier = Modifier
                 .weight(1f)
                 .height(48.dp)
                 .testTag("tx_detail_delete_button"),
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-            contentColor = MaterialTheme.colorScheme.error,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+            color = if (linkedCardFrozen) VynceTheme.colors.surfaceContainerHigh else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+            contentColor = if (linkedCardFrozen) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            border = BorderStroke(
+                1.dp,
+                if (linkedCardFrozen) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+            )
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = vynceIcon("delete_outline"),
+                    imageVector = vynceIcon(if (linkedCardFrozen) "lock" else "delete_outline"),
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "Hapus",
+                    text = if (linkedCardFrozen) "Terkunci (Frozen)" else "Hapus",
                     style = MaterialTheme.typography.labelLarge
                 )
             }
@@ -765,11 +771,19 @@ private fun TransactionEditForm(
         ) {
             cards.forEach { card ->
                 DropdownMenuItem(
-                    text = { Text(card.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = {
+                        Text(
+                            text = if (card.frozen) "${card.title} (Frozen)" else card.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    enabled = !card.frozen,
                     onClick = {
                         cardId = card.id
                         if (toCardId == card.id) {
-                            toCardId = cards.firstOrNull { it.id != card.id }?.id.orEmpty()
+                            toCardId = cards.firstOrNull { it.id != card.id && !it.frozen }?.id
+                                ?: cards.firstOrNull { it.id != card.id }?.id.orEmpty()
                         }
                         sourceExpanded = false
                     }
@@ -803,7 +817,14 @@ private fun TransactionEditForm(
             ) {
                 cards.filter { it.id != selectedSourceCard.id }.forEach { card ->
                     DropdownMenuItem(
-                        text = { Text(card.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        text = {
+                            Text(
+                                text = if (card.frozen) "${card.title} (Frozen)" else card.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        enabled = !card.frozen,
                         onClick = {
                             toCardId = card.id
                             destExpanded = false
@@ -865,6 +886,7 @@ private fun TransactionEditForm(
     val parsedAmount = remember(amountText, primaryCurrency) {
         parseMoneyInput(amountText, primaryCurrency)
     }
+    val selectedFrozen = selectedSourceCard.frozen || (kind == TransactionKind.TRANSFER && selectedDestCard?.frozen == true)
     val validDestination = kind != TransactionKind.TRANSFER || (selectedDestCard != null && selectedDestCard.id != selectedSourceCard.id)
 
     Row(
@@ -891,10 +913,10 @@ private fun TransactionEditForm(
         }
 
         VyncePrimaryButton(
-            text = "Simpan perubahan",
+            text = if (selectedFrozen) "Kartu Frozen" else "Simpan perubahan",
             containerColor = VynceTheme.colors.accent,
             contentColor = VynceTheme.colors.onAccent,
-            enabled = parsedAmount != null && parsedAmount > 0.0 && validDestination,
+            enabled = !selectedFrozen && parsedAmount != null && parsedAmount > 0.0 && validDestination,
             onClick = {
                 val amountNum = parsedAmount ?: return@VyncePrimaryButton
                 val amountUsd = primaryCurrency.toUsdBase(amountNum)

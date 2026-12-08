@@ -2,7 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -38,6 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -45,79 +47,97 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.model.StreakArchetype
+import com.example.model.StreakLevelMeta
 import com.example.model.StreakTier
 import com.example.ui.theme.VynceTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.sin
 
-fun streakStageCode(days: Int, tier: StreakTier): String = when {
-    days <= 0 -> "Lv0 · Percik Tidur"
-    tier == StreakTier.EMBER -> "Lv1 · Percik Baru"
-    tier == StreakTier.FLARE -> "Lv2 · Si Kilat"
-    tier == StreakTier.BLAZE -> "Lv3 · Blaze Muda"
-    tier == StreakTier.TORCH -> "Lv4 · Penjaga Obor"
-    tier == StreakTier.PLASMA -> "Lv5 · Ksatria"
-    tier == StreakTier.INFERNO -> "Lv6 · Sayap Inferno"
-    tier == StreakTier.OBSIDIAN -> "Lv7 · Raja Obsidian"
-    tier == StreakTier.AURORA -> "Lv8 · Roh Aurora"
-    tier == StreakTier.NOVA -> "Lv9 · Komandan Nova"
-    else -> "Lv10 · Kaisar Solaris"
+fun streakLevelCode(meta: StreakLevelMeta): String =
+    if (meta.level <= 0) "Lv0 · ${meta.title}"
+    else "Lv${meta.level} / 30 · ${meta.title}"
+
+fun streakStageCode(days: Int, tier: StreakTier): String {
+    val meta = StreakLevelMeta.fromDays(days)
+    return streakLevelCode(meta)
 }
 
-fun streakMoodStatus(days: Int, isToleranceFrozen: Boolean = false): String = when {
-    isToleranceFrozen && days >= 2 -> "Terkunci (Toleransi 24j+)"
-    days <= 0 -> "Menunggu catatan"
-    days == 1 -> "Baru menyala"
-    days == 2 -> "Makin lincah"
-    days in 3..4 -> "Semangat membara"
-    days in 5..6 -> "Siaga penuh"
-    days in 7..9 -> "Fokus penuh"
-    days in 10..13 -> "Menyala tinggi"
-    days in 14..20 -> "Disiplin Sultan"
-    days in 21..29 -> "Harmoni Abadi"
-    days in 30..44 -> "Bintang Penjaga"
-    else -> "Legenda Solaris"
+fun streakMoodStatus(days: Int, isToleranceFrozen: Boolean = false): String {
+    val meta = StreakLevelMeta.fromDays(days)
+    return when {
+        isToleranceFrozen && days >= 2 -> "Terkunci (Toleransi 24j+)"
+        days <= 0 -> "Telur siap menetas"
+        meta.level <= 5 -> "Baru menyala · Lv${meta.level}"
+        meta.level <= 12 -> "Semangat tempur · Lv${meta.level}"
+        meta.level <= 19 -> "Aura tinggi · Lv${meta.level}"
+        meta.level <= 25 -> "Bintang astral · Lv${meta.level}"
+        else -> "Legenda abadi · Lv${meta.level}"
+    }
 }
 
-fun streakMoodHeadline(days: Int): String = when {
-    days <= 0 -> "Lagi ngantuk nih..."
-    days == 1 -> "Streak pertamamu menyala!"
-    days == 2 -> "Si Kilat bangun di hari ke-2!"
-    days in 3..4 -> "Yey, selamat! Sudah $days hari!"
-    days in 5..6 -> "Penjaga Obor aktif $days hari!"
-    days in 7..9 -> "Ksatria aktif $days hari!"
-    days in 10..13 -> "Sayap Inferno terbang $days hari!"
-    days in 14..20 -> "Raja Obsidian bertakhta $days hari!"
-    days in 21..29 -> "Roh Aurora bersinar $days hari!"
-    days in 30..44 -> "Komandan Nova aktif $days hari!"
-    else -> "Legenda Solaris $days hari!"
+fun streakMoodHeadline(days: Int): String {
+    val meta = StreakLevelMeta.fromDays(days)
+    return when {
+        days <= 0 -> "Telur streak bergoyang..."
+        days == 1 -> "Telur menetas! Lv1 Percik Awal!"
+        else -> "${meta.title} (Lv${meta.level}) aktif $days hari!"
+    }
 }
 
-fun streakMoodSubtitle(days: Int): String = when {
-    days <= 0 -> "Catat transaksi atau tabungan hari ini agar karakter streak bangun."
-    days == 1 -> "Bagus! Catat lagi besok untuk membuka karakter Si Kilat di hari ke-2."
-    days == 2 -> "Keren! Satu hari lagi menuju tahap Blaze Muda."
-    days in 3..6 -> "Mantap! Karaktermu makin tangguh menuju tahap Penjaga Obor & Ksatria."
-    days in 7..13 -> "Konsisten banget! Sayap Inferno & mahkota Raja menantimu."
-    days in 14..29 -> "Luar biasa! Kamu melampaui level Raja menuju Roh Aurora."
-    days in 30..44 -> "Tinggal satu langkah lagi menuju karakter tertinggi: Kaisar Solaris!"
-    else -> "Semua 10 karakter streak terbuka! Disiplin finansialmu tak tergoyahkan."
+fun streakMoodSubtitle(days: Int): String {
+    val meta = StreakLevelMeta.fromDays(days)
+    val nextMeta = StreakLevelMeta.LEVELS_30.firstOrNull { it.level == meta.level + 1 }
+    return when {
+        days <= 0 -> "Catat transaksi atau tabungan hari ini agar telur menetas ke Lv1."
+        nextMeta != null -> {
+            val remaining = (nextMeta.minDays - days).coerceAtLeast(1)
+            "Keren! $remaining hari lagi menuju Lv${nextMeta.level} ${nextMeta.title}."
+        }
+        else -> "Semua 30 level streak terbuka! Disiplin finansialmu mencapai puncak."
+    }
 }
 
-fun streakSpeechBubbleText(days: Int, isToleranceFrozen: Boolean = false): String = when {
-    isToleranceFrozen && days >= 2 ->
-        "Sudah lewat 24 jam tanpa transaksi! Streak terkunci di $days hari (toleransi 2 hari). Catat transaksi sebelum 48 jam agar tidak ulang!"
-    days <= 0 -> "Catat transaksimu hari ini yuk, biar streak langsung menyala!"
-    days == 1 -> "Aku baru menetas nih! Catat rutin biar kita naik level cepat."
-    days == 2 -> "Hari ke-2! Kecepatanku nambah, jangan sampai lewat 24 jam tanpa transaksi ya!"
-    days in 3..6 -> "Yey! Sudah $days hari beruntun, semangatku lagi membara banget!"
-    days in 7..13 -> "Mode tempur aktif! Dompetmu terpantau makin rapi dan terkendali."
-    days in 14..29 -> "Aura tingkat tinggi! Disiplin keuanganmu patut diacungi jempol."
-    else -> "Sudah $days hari tanpa putus! Energi streak kita sudah jadi legenda."
+fun streakSpeechBubbleText(days: Int, isToleranceFrozen: Boolean = false, previewMeta: StreakLevelMeta? = null): String {
+    if (previewMeta != null && previewMeta.level > 0) {
+        return "Pratinjau Lv${previewMeta.level}: ${previewMeta.title} · Terbuka di ${previewMeta.minDays} hari beruntun."
+    }
+    val meta = StreakLevelMeta.fromDays(days)
+    return when {
+        isToleranceFrozen && days >= 2 ->
+            "Sudah lewat 24 jam tanpa transaksi! Streak terkunci di $days hari (toleransi 2 hari). Catat transaksi sebelum 48 jam!"
+        days <= 0 -> "Goyang-goyang! Catat 1 transaksi hari ini biar aku langsung menetas!"
+        meta.level == 1 -> "Aku baru menetas di Lv1! Catat rutin setiap hari untuk naik hingga Lv30."
+        meta.level in 2..9 -> "Sudah Lv${meta.level} (${meta.title})! Jaga transaksi tiap hari supaya evolusi terus naik."
+        meta.level in 10..19 -> "Aura Lv${meta.level} menyala terang! Konsistensimu menuju puncak 30 level."
+        meta.level in 20..29 -> "Luar biasa! Lv${meta.level} ${meta.title} menjaga keuanganmu tetap disiplin."
+        else -> "Selamat! Lv30 ${meta.title} tercapai ($days hari tanpa putus)!"
+    }
 }
+
+// Lv0: True 16x16 pixel Egg (gently wobbles left-right, never grows big/small)
+private val SPRITE_EGG = arrayOf(
+    "......KKKK......",
+    "....KKMMMMKK....",
+    "...KMCCCCCCMK...",
+    "..KMCCCCCCCCMK..",
+    "..KMMCCWCCCCMK..",
+    ".KMMMMCCCCCCMMK.",
+    ".KMMMSSMMCCCMMK.",
+    ".KMMMMSMMCCCMMK.",
+    ".KMMMMKMKMMGMBK.",
+    ".KMMMKMMKMMGMBK.",
+    ".KBBBBMMMMBBBBK.",
+    "..KBBBBBBBBBBK..",
+    "..KEKBBBBBBKEK..",
+    "...KEEEEEEEEK...",
+    "....KKKKKKKK....",
+    "................"
+)
 
 private val SPRITE_EMBER_AWAKE = arrayOf(
     ".......KK.......",
@@ -138,22 +158,22 @@ private val SPRITE_EMBER_AWAKE = arrayOf(
     "................"
 )
 
-private val SPRITE_EMBER_SLEEP = arrayOf(
-    ".......KK.......",
-    "......KBBK......",
-    ".....KBBBBK.....",
-    "....KBBMMBBK....",
-    "...KBBMMMMBBK...",
-    "...KBBLLLLBBK...",
+private val SPRITE_FLARE = arrayOf(
+    "..KK........KK..",
+    ".KMMK......KMMK.",
+    ".KMBMK....KMBMK.",
+    "..KBMKKKKKKMBK..",
     "..KBBMMMMMMBBK..",
-    "..KKSKSSSKSSKK..",
-    "..KEEEEEEEEEEK..",
-    "..KEESEEEEESEK..",
-    "...KEEEEEEEEK...",
-    "...KEESEEESEK...",
-    "....KEEEEEEK....",
-    ".....KEEEEK.....",
-    "......KKKK......",
+    "..KBMCCCCCCMBK..",
+    "..KBLWCCCCWLBK..",
+    "..KBPCCCCCCPBK..",
+    "...KBBMMMMBBK...",
+    "..KKSSMMMMSSKK..",
+    "..KBBMMMMMMBBK..",
+    "...KBBMMMMBBK...",
+    "....KBBBBBBK....",
+    "....KBBKKBBK....",
+    ".....KK..KK.....",
     "................"
 )
 
@@ -176,6 +196,25 @@ private val SPRITE_BLAZE = arrayOf(
     "................"
 )
 
+private val SPRITE_TORCH = arrayOf(
+    "....KK....KK....",
+    "...KSSK..KSSK...",
+    "...KBMBKKBMBK...",
+    "..KBBMMMMMMBBK..",
+    "..KBBCCCCCCBBK..",
+    "..KBLWCCCCWLBK..",
+    "..KBPCCCCCCPBK..",
+    "..KKGGGGGGGGKK..",
+    ".KGGCCCCCCCCGGK.",
+    ".KMMBBMMMMBBMMK.",
+    "..KKBMMMMMMBKK..",
+    "...KBBCCCCBBK...",
+    "...KBBBBBBBBK...",
+    "....KBBKKBBK....",
+    "....KK....KK....",
+    "................"
+)
+
 private val SPRITE_KNIGHT = arrayOf(
     "....KK....KK....",
     "...KMMK..KMMK...",
@@ -192,6 +231,25 @@ private val SPRITE_KNIGHT = arrayOf(
     "...KBBBBBBBBK...",
     "....KBBKKBBK....",
     "....KKK..KKK....",
+    "................"
+)
+
+private val SPRITE_INFERNO = arrayOf(
+    "......KKKK......",
+    ".....KMMMMK.....",
+    "....KBMCCMBK....",
+    ".KK.KBBMMBBK.KK.",
+    "KMMKKBCCCCBKKMMK",
+    "KBMMBCCCCCCBMMBK",
+    "KBBMBLWCCWLBMBBK",
+    ".KBBMPCCCCPMBBK.",
+    "..KKBBCCCCBBKK..",
+    "...KBBMMMMBBK...",
+    "..KSBBMMMMBBSK..",
+    "...KBBMMMMBBK...",
+    "....KBBBBBBK....",
+    "...KKBBKKBBKK...",
+    "....KK....KK....",
     "................"
 )
 
@@ -214,67 +272,6 @@ private val SPRITE_KING = arrayOf(
     "................"
 )
 
-// Lv2: Agile twin-ear spark cub (16x16)
-private val SPRITE_FLARE = arrayOf(
-    "..KK........KK..",
-    ".KMMK......KMMK.",
-    ".KMBMK....KMBMK.",
-    "..KBMKKKKKKMBK..",
-    "..KBBMMMMMMBBK..",
-    "..KBMCCCCCCMBK..",
-    "..KBLWCCCCWLBK..",
-    "..KBPCCCCCCPBK..",
-    "...KBBMMMMBBK...",
-    "..KKSSMMMMSSKK..",
-    "..KBBMMMMMMBBK..",
-    "...KBBMMMMBBK...",
-    "....KBBBBBBK....",
-    "....KBBKKBBK....",
-    ".....KK..KK.....",
-    "................"
-)
-
-// Lv4: Dual-horn torch guardian with bright scarf (16x16)
-private val SPRITE_TORCH = arrayOf(
-    "....KK....KK....",
-    "...KSSK..KSSK...",
-    "...KBMBKKBMBK...",
-    "..KBBMMMMMMBBK..",
-    "..KBBCCCCCCBBK..",
-    "..KBLWCCCCWLBK..",
-    "..KBPCCCCCCPBK..",
-    "..KKGGGGGGGGKK..",
-    ".KGGCCCCCCCCGGK.",
-    ".KMMBBMMMMBBMMK.",
-    "..KKBMMMMMMBKK..",
-    "...KBBCCCCBBK...",
-    "...KBBBBBBBBK...",
-    "....KBBKKBBK....",
-    "....KK....KK....",
-    "................"
-)
-
-// Lv6: Winged Inferno phoenix spirit (16x16)
-private val SPRITE_INFERNO = arrayOf(
-    "......KKKK......",
-    ".....KMMMMK.....",
-    "....KBMCCMBK....",
-    ".KK.KBBMMBBK.KK.",
-    "KMMKKBCCCCBKKMMK",
-    "KBMMBCCCCCCBMMBK",
-    "KBBMBLWCCWLBMBBK",
-    ".KBBMPCCCCPMBBK.",
-    "..KKBBCCCCBBKK..",
-    "...KBBMMMMBBK...",
-    "..KSBBMMMMBBSK..",
-    "...KBBMMMMBBK...",
-    "....KBBBBBBK....",
-    "...KKBBKKBBKK...",
-    "....KK....KK....",
-    "................"
-)
-
-// Lv8: Haloed Aurora crystal sage (16x16)
 private val SPRITE_AURORA = arrayOf(
     "....KKKKKKKK....",
     "...KGGGGGGGGK...",
@@ -294,7 +291,6 @@ private val SPRITE_AURORA = arrayOf(
     "................"
 )
 
-// Lv9: Star-crested Nova commander with cape (16x16)
 private val SPRITE_NOVA = arrayOf(
     ".......KK.......",
     "......KGGK......",
@@ -314,7 +310,6 @@ private val SPRITE_NOVA = arrayOf(
     "................"
 )
 
-// Lv10: Triple-crowned Solaris emperor with radiant wings (16x16)
 private val SPRITE_SOLARIS = arrayOf(
     "..KK...KK...KK..",
     "..KGK.KGGK.KGK..",
@@ -334,6 +329,83 @@ private val SPRITE_SOLARIS = arrayOf(
     "................"
 )
 
+// Lv20-22: Cosmic twin-crystal guardian
+private val SPRITE_CELESTIAL = arrayOf(
+    ".K....KKKK....K.",
+    "KSK..KGGGGK..KSK",
+    ".KK.KMBMMBMK.KK.",
+    "...KBBCCCCBBK...",
+    "..KBMCCCCCCMBK..",
+    "..KBLWCCCCWLBK..",
+    ".KKSBCCCCCCBSKK.",
+    "KSSGGBCCCCBGGSSK",
+    "KMMGGBMMMMBGGMMK",
+    ".KK.KBBMMBBK.KK.",
+    "...KSBCCCCBSK...",
+    "...KBBMMMMBBK...",
+    "....KBBBBBBK....",
+    "...KKBBKKBBKK...",
+    "....KK....KK....",
+    "................"
+)
+
+// Lv23-25: Winged Astral seraph with third-eye gem
+private val SPRITE_ASTRAL = arrayOf(
+    "......KKKK......",
+    ".....KGGGGK.....",
+    "KK..KMMSSMMK..KK",
+    "KSKKBBCCCCBBKKSK",
+    "KMMKBCCCCCCBKMMK",
+    "KBMKBLWCCWLBKMBK",
+    ".KKKBPCCCCPBKKK.",
+    "..KSSGCCCCGSSK..",
+    ".KSSMMGGGGMMSSK.",
+    "..KKBBCCCCBBKK..",
+    "...KBBMMMMBBK...",
+    "...KSBBMMBBSK...",
+    "....KBBBBBBK....",
+    "...KKBBKKBBKK...",
+    "....KKK..KKK....",
+    "................"
+)
+
+// Lv26-30: Sovereign Eterna deity with radiant halo & twin wings
+private val SPRITE_ETERNA = arrayOf(
+    "..K.KKKKKKKK.K..",
+    ".KGKGGGGGGGGKGK.",
+    ".KKMMMBBBBMMMKK.",
+    "KSSKBCCCCCCBKSSK",
+    "KGMKBLWCCWLBKMGK",
+    "KBMKBPCCCCPBKMBK",
+    "KBBKGGGGGGGGKBBK",
+    ".KKSSCCCCCCSSKK.",
+    ".KMSSGGGGGGSSMK.",
+    "..KKBBCCCCBBKK..",
+    "...KBBMMMMBBK...",
+    "..KSBBBMMBBBSK..",
+    "...KKBBBBBBKK...",
+    "...KKBBKKBBKK...",
+    "....KKK..KKK....",
+    "................"
+)
+
+private fun spriteForArchetype(archetype: StreakArchetype): Array<String> = when (archetype) {
+    StreakArchetype.EGG -> SPRITE_EGG
+    StreakArchetype.EMBER -> SPRITE_EMBER_AWAKE
+    StreakArchetype.FLARE -> SPRITE_FLARE
+    StreakArchetype.BLAZE -> SPRITE_BLAZE
+    StreakArchetype.TORCH -> SPRITE_TORCH
+    StreakArchetype.KNIGHT -> SPRITE_KNIGHT
+    StreakArchetype.INFERNO -> SPRITE_INFERNO
+    StreakArchetype.KING -> SPRITE_KING
+    StreakArchetype.AURORA -> SPRITE_AURORA
+    StreakArchetype.NOVA -> SPRITE_NOVA
+    StreakArchetype.SOLARIS -> SPRITE_SOLARIS
+    StreakArchetype.CELESTIAL -> SPRITE_CELESTIAL
+    StreakArchetype.ASTRAL -> SPRITE_ASTRAL
+    StreakArchetype.ETERNA -> SPRITE_ETERNA
+}
+
 @Composable
 fun StreakFlameCharacter(
     days: Int,
@@ -341,18 +413,29 @@ fun StreakFlameCharacter(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     animate: Boolean = !compact,
-    silhouette: Boolean = false
+    silhouette: Boolean = false,
+    levelOverride: Int? = null
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val motionEnabled = rememberMotionAnimationsEnabled()
     val effectiveAnimate = animate && motionEnabled
-    val bobPhase = remember { Animatable(0f) }
-    val blink = remember { Animatable(1f) }
-    val bouncePop = remember(days) { Animatable(if (days > 0 && effectiveAnimate) 0.86f else 1f) }
+    val meta = remember(days, levelOverride) {
+        when {
+            levelOverride != null -> StreakLevelMeta.fromLevel(levelOverride)
+            else -> StreakLevelMeta.fromDays(days)
+        }
+    }
+    val isEgg = meta.archetype == StreakArchetype.EGG && !silhouette
 
-    LaunchedEffect(days, effectiveAnimate) {
-        if (days > 0 && effectiveAnimate) {
-            bouncePop.snapTo(0.86f)
+    val phase = remember { Animatable(0f) }
+    val blink = remember { Animatable(1f) }
+    val bouncePop = remember(meta.level, isEgg) {
+        Animatable(if (!isEgg && meta.level > 0 && effectiveAnimate) 0.88f else 1f)
+    }
+
+    LaunchedEffect(meta.level, isEgg, effectiveAnimate) {
+        if (!isEgg && meta.level > 0 && effectiveAnimate) {
+            bouncePop.snapTo(0.88f)
             bouncePop.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMediumLow)
@@ -362,152 +445,97 @@ fun StreakFlameCharacter(
         }
     }
 
-    LaunchedEffect(lifecycleOwner, effectiveAnimate, silhouette) {
+    LaunchedEffect(lifecycleOwner, effectiveAnimate, silhouette, isEgg) {
         if (!effectiveAnimate || silhouette) return@LaunchedEffect
         val twoPi = (2.0 * PI).toFloat()
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             launch {
+                val cycleMs = if (isEgg) 1800 else 2400
                 while (true) {
-                    bobPhase.animateTo(
+                    phase.animateTo(
                         targetValue = twoPi,
-                        animationSpec = tween(durationMillis = 2100, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = cycleMs, easing = LinearEasing)
                     )
-                    bobPhase.snapTo(0f)
+                    phase.snapTo(0f)
                 }
             }
-            launch {
-                while (true) {
-                    delay(3100)
-                    blink.animateTo(0f, animationSpec = tween(80))
-                    delay(70)
-                    blink.animateTo(1f, animationSpec = tween(110))
+            if (!isEgg) {
+                launch {
+                    while (true) {
+                        delay(3000)
+                        blink.animateTo(0f, animationSpec = tween(75))
+                        delay(65)
+                        blink.animateTo(1f, animationSpec = tween(105))
+                    }
                 }
             }
         }
     }
 
-    val isSleeping = days <= 0 && !silhouette
-    val sprite = when {
-        isSleeping -> SPRITE_EMBER_SLEEP
-        tier == StreakTier.EMBER -> SPRITE_EMBER_AWAKE
-        tier == StreakTier.FLARE -> SPRITE_FLARE
-        tier == StreakTier.BLAZE -> SPRITE_BLAZE
-        tier == StreakTier.TORCH -> SPRITE_TORCH
-        tier == StreakTier.PLASMA -> SPRITE_KNIGHT
-        tier == StreakTier.INFERNO -> SPRITE_INFERNO
-        tier == StreakTier.OBSIDIAN -> SPRITE_KING
-        tier == StreakTier.AURORA -> SPRITE_AURORA
-        tier == StreakTier.NOVA -> SPRITE_NOVA
-        else -> SPRITE_SOLARIS
-    }
+    val sprite = spriteForArchetype(
+        if (silhouette && meta.archetype == StreakArchetype.EGG) StreakArchetype.EMBER else meta.archetype
+    )
 
-    // Distinct 10-tier palette anchored to Vynce azure, ember warmth, and astral accents
-    val (flameDark, flameMain, flameCore, sparkColor, crownColor) = when {
-        silhouette -> listOf(
-            Color(0xFF474D58),
-            Color(0xFF565D6A),
-            Color(0xFF565D6A),
-            Color(0xFF474D58),
-            Color(0xFF565D6A)
-        )
-        isSleeping -> listOf(
-            Color(0xFF475569),
-            Color(0xFF64748B),
-            Color(0xFF94A3B8),
-            Color(0xFF5FA8FF),
-            Color(0xFF5FA8FF)
-        )
-        tier == StreakTier.EMBER -> listOf(
-            Color(0xFF1D4ED8),
-            Color(0xFF5FA8FF),
-            Color(0xFFE0F2FE),
-            Color(0xFF60A5FA),
-            Color(0xFFFACC15)
-        )
-        tier == StreakTier.FLARE -> listOf(
-            Color(0xFF0284C7),
-            Color(0xFF38BDF8),
-            Color(0xFFECFEFF),
-            Color(0xFFF59E0B),
-            Color(0xFFFDE047)
-        )
-        tier == StreakTier.BLAZE -> listOf(
-            Color(0xFFDC2626),
-            Color(0xFFFB923C),
-            Color(0xFFFEF3C7),
-            Color(0xFF60A5FA),
-            Color(0xFFFACC15)
-        )
-        tier == StreakTier.TORCH -> listOf(
-            Color(0xFFB45309),
-            Color(0xFFF59E0B),
-            Color(0xFFFEF9C3),
-            Color(0xFF38BDF8),
-            Color(0xFFEF4444)
-        )
-        tier == StreakTier.PLASMA -> listOf(
-            Color(0xFF1E40AF),
-            Color(0xFF38BDF8),
-            Color(0xFFE0F2FE),
-            Color(0xFF7DD3FC),
-            Color(0xFF38BDF8)
-        )
-        tier == StreakTier.INFERNO -> listOf(
-            Color(0xFF9D174D),
-            Color(0xFFEC4899),
-            Color(0xFFFCE7F3),
-            Color(0xFFFB923C),
-            Color(0xFFFACC15)
-        )
-        tier == StreakTier.OBSIDIAN -> listOf(
-            Color(0xFF1E293B),
-            Color(0xFF3B82F6),
-            Color(0xFFDBEAFE),
-            Color(0xFF60A5FA),
-            Color(0xFFFACC15)
-        )
-        tier == StreakTier.AURORA -> listOf(
-            Color(0xFF0F766E),
-            Color(0xFF2DD4BF),
-            Color(0xFFCCFBF1),
-            Color(0xFFA78BFA),
-            Color(0xFF5EEAD4)
-        )
-        tier == StreakTier.NOVA -> listOf(
-            Color(0xFF4338CA),
-            Color(0xFF818CF8),
-            Color(0xFFF8FAFC),
-            Color(0xFF38BDF8),
-            Color(0xFFFDE047)
-        )
-        else -> listOf(
-            Color(0xFF1597FF),
-            Color(0xFF60C3FF),
-            Color(0xFFFFFFFF),
-            Color(0xFFFACC15),
-            Color(0xFFFDE047)
-        )
-    }
+    val flameDark = if (silhouette) Color(0xFF3E444D) else Color(meta.darkHex)
+    val flameMain = if (silhouette) Color(0xFF4D545F) else Color(meta.mainHex)
+    val flameCore = if (silhouette) Color(0xFF575F6B) else Color(meta.coreHex)
+    val sparkColor = if (silhouette) Color(0xFF474E59) else Color(meta.sparkHex)
+    val crownColor = if (silhouette) Color(0xFF575F6B) else Color(meta.crownHex)
 
-    val outlineInk = if (silhouette) Color(0xFF3D424C) else Color(0xFF0B0E14)
-    val shellDark = if (silhouette) Color(0xFF4A505B) else Color(0xFF282D37)
-    val blushColor = if (silhouette) Color(0xFF565D6A) else Color(0xFFFB7185)
-    val eyeInk = if (silhouette) Color(0xFF474D58) else Color(0xFF0A0D12)
-    val glintInk = if (silhouette) Color(0xFF565D6A) else Color.White
+    val outlineInk = if (silhouette) Color(0xFF343942) else Color(0xFF0B0E14)
+    val shellDark = if (silhouette) Color(0xFF444A54) else Color(0xFF282D37)
+    val blushColor = if (silhouette) Color(0xFF4D545F) else Color(0xFFFB7185)
+    val eyeInk = if (silhouette) Color(0xFF3E444D) else Color(0xFF0A0D12)
+    val glintInk = if (silhouette) Color(0xFF4D545F) else Color.White
+    val bottomPivot = remember { TransformOrigin(0.5f, 0.88f) }
 
     Canvas(
         modifier = modifier.graphicsLayer {
-            val wave = sin(bobPhase.value)
-            val s = bouncePop.value * if (animate && !silhouette) (1f + 0.025f * wave) else 1f
-            scaleX = s
-            scaleY = s
-            translationY = if (animate && !silhouette) -wave * (size.height * 0.03f) else 0f
+            val p = phase.value
+            if (isEgg) {
+                // Egg rocks left and right around bottom nest pivot — NO big-small scaling!
+                transformOrigin = bottomPivot
+                scaleX = 1f
+                scaleY = 1f
+                translationY = 0f
+                rotationZ = if (effectiveAnimate) {
+                    (sin(p * 2f) * 8.5f + sin(p * 4f) * 2.2f)
+                } else {
+                    0f
+                }
+            } else {
+                val wave = sin(p)
+                val breath = if (effectiveAnimate && !silhouette) wave else 0f
+                scaleX = bouncePop.value * (1f + 0.022f * breath)
+                scaleY = bouncePop.value * (1f - 0.014f * breath)
+                translationY = if (effectiveAnimate && !silhouette) -wave * (size.height * 0.042f) else 0f
+                rotationZ = if (effectiveAnimate && !silhouette) cos(p) * 2.4f else 0f
+            }
         }
     ) {
+        val p = phase.value
         val grid = 16
         val pixelW = size.width / grid
         val pixelH = size.height / grid
-        val blinkClosed = animate && !isSleeping && !silhouette && blink.value < 0.35f
+        val blinkClosed = effectiveAnimate && !isEgg && !silhouette && blink.value < 0.35f
+
+        // Background aura ring for higher levels (Lv6+) when not compact
+        if (effectiveAnimate && !isEgg && !silhouette && !compact && meta.level >= 6) {
+            val haloAlpha = (0.14f + 0.08f * sin(p * 2f)).coerceIn(0.06f, 0.28f)
+            val ringStroke = if (meta.level >= 20) 2.2.dp.toPx() else 1.5.dp.toPx()
+            drawCircle(
+                color = sparkColor.copy(alpha = haloAlpha),
+                radius = size.minDimension * 0.46f,
+                style = Stroke(width = ringStroke)
+            )
+            if (meta.level >= 20) {
+                drawCircle(
+                    color = crownColor.copy(alpha = haloAlpha * 0.85f),
+                    radius = size.minDimension * (0.50f + 0.025f * sin(p * 2f)),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+        }
 
         for (y in 0 until grid) {
             val row = sprite[y]
@@ -516,7 +544,6 @@ fun StreakFlameCharacter(
                 if (ch == '.') continue
                 val color = when {
                     blinkClosed && (ch == 'W' || ch == 'L') -> eyeInk
-                    blinkClosed && y == 4 && (row == SPRITE_EMBER_AWAKE[4]) -> flameMain
                     ch == 'K' -> outlineInk
                     ch == 'B' -> flameDark
                     ch == 'M' -> flameMain
@@ -539,20 +566,47 @@ fun StreakFlameCharacter(
             }
         }
 
-        // Subtle floating pixel ember spark when active
-        if (animate && !isSleeping && !silhouette && !compact) {
-            val sparkPhase = sin(bobPhase.value * 1.5f)
+        // Level-scaled animated pixel sparks / orbiting stars (disabled on egg, compact, or silhouette)
+        if (effectiveAnimate && !isEgg && !silhouette && !compact) {
             val sparkSize = pixelW * 0.9f
+            val lift1 = sin(p * 2f)
+            val lift2 = cos(p * 2f)
             drawRect(
-                color = sparkColor.copy(alpha = 0.78f),
-                topLeft = Offset(size.width * 0.12f, size.height * (0.20f - 0.04f * sparkPhase)),
+                color = sparkColor.copy(alpha = 0.82f),
+                topLeft = Offset(size.width * 0.10f, size.height * (0.22f - 0.05f * lift1)),
                 size = Size(sparkSize, sparkSize)
             )
             drawRect(
-                color = crownColor.copy(alpha = 0.72f),
-                topLeft = Offset(size.width * 0.84f, size.height * (0.26f + 0.04f * sparkPhase)),
-                size = Size(sparkSize * 0.85f, sparkSize * 0.85f)
+                color = crownColor.copy(alpha = 0.78f),
+                topLeft = Offset(size.width * 0.84f, size.height * (0.26f + 0.05f * lift2)),
+                size = Size(sparkSize * 0.88f, sparkSize * 0.88f)
             )
+
+            if (meta.level >= 10) {
+                val orbitR = size.minDimension * 0.44f
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val ox1 = cx + cos(p) * orbitR
+                val oy1 = cy + sin(p) * orbitR * 0.62f
+                drawRect(
+                    color = crownColor.copy(alpha = 0.85f),
+                    topLeft = Offset(ox1 - sparkSize * 0.45f, oy1 - sparkSize * 0.45f),
+                    size = Size(sparkSize * 0.9f, sparkSize * 0.9f)
+                )
+            }
+
+            if (meta.level >= 20) {
+                val orbitR = size.minDimension * 0.45f
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.48f
+                val ox2 = cx + cos(p + PI.toFloat()) * orbitR
+                val oy2 = cy + sin(p + PI.toFloat()) * orbitR * 0.62f
+                drawRect(
+                    color = sparkColor.copy(alpha = 0.9f),
+                    topLeft = Offset(ox2 - sparkSize * 0.5f, oy2 - sparkSize * 0.5f),
+                    size = Size(sparkSize, sparkSize)
+                )
+            }
         }
     }
 }

@@ -46,7 +46,7 @@ fun AnalyticsScreen(
     var chartMode by remember { mutableStateOf(CadenceChartMode.SPENDING) }
     val selectedBarByKey = remember { mutableStateMapOf<String, Int>() }
 
-    val nowMs = remember(uiState.transactions.size, viewMode) { System.currentTimeMillis() }
+    val nowMs = remember(uiState.transactions, uiState.subscriptions, viewMode) { System.currentTimeMillis() }
     val scopedTransactions = remember(uiState.transactions, viewMode, nowMs) {
         AnalyticsCalculator.filterByPeriod(uiState.transactions, viewMode, nowMs)
     }
@@ -57,6 +57,8 @@ fun AnalyticsScreen(
         uiState.savingsPots,
         uiState.debts,
         uiState.customCategories,
+        uiState.subscriptions,
+        uiState.potTransactions,
         viewMode,
         nowMs
     ) {
@@ -67,7 +69,9 @@ fun AnalyticsScreen(
             debts = uiState.debts,
             period = viewMode,
             nowMs = nowMs,
-            customCategories = uiState.customCategories
+            customCategories = uiState.customCategories,
+            subscriptions = uiState.subscriptions,
+            potTransactions = uiState.potTransactions
         )
     }
 
@@ -128,7 +132,7 @@ fun AnalyticsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Total spent",
+                                text = "Total keluar",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -157,8 +161,8 @@ fun AnalyticsScreen(
                             modifier = Modifier.testTag("analytics_total_spent")
                         )
                         Text(
-                            text = if (computed.expenseCount == 0) "No expenses yet"
-                            else "Across ${computed.expenseCategories.size} categories",
+                            text = if (computed.expenseCount == 0) "Belum ada pengeluaran"
+                            else "Across ${computed.expenseCategories.size} kategori",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFeatureSettings = "tnum"
                             ),
@@ -211,7 +215,7 @@ fun AnalyticsScreen(
                             modifier = Modifier.testTag("analytics_net_saved")
                         )
                         Text(
-                            text = "${uiState.formatMoney(computed.totalInflow)} inflow",
+                            text = "${uiState.formatMoney(computed.totalInflow)} pemasukan",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFeatureSettings = "tnum"
                             ),
@@ -229,6 +233,14 @@ fun AnalyticsScreen(
             )
         }
 
+        item {
+            PeriodDetailSummaryCard(
+                periodLabel = viewMode.label,
+                uiState = uiState,
+                computed = computed
+            )
+        }
+
         if (isExpanded) {
             item {
                 Row(
@@ -236,6 +248,17 @@ fun AnalyticsScreen(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.Top
                 ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        TradingCashflowChartCard(
+                            uiState = uiState,
+                            candles = computed.tradingCandles,
+                            onSelectCandleHaptic = {
+                                if (uiState.settings.hapticFeedback) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        )
+                    }
                     Box(modifier = Modifier.weight(1f)) {
                         InteractiveCadenceCard(
                             uiState = uiState,
@@ -251,6 +274,14 @@ fun AnalyticsScreen(
                             }
                         )
                     }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
                     Box(modifier = Modifier.weight(1f)) {
                         CategoryDonutAndListCard(
                             title = "Rincian pengeluaran",
@@ -258,6 +289,12 @@ fun AnalyticsScreen(
                             uiState = uiState,
                             totalAmount = computed.totalSpent,
                             rows = computed.expenseCategories
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        SubscriptionsAnalyticsCard(
+                            uiState = uiState,
+                            summary = computed.subscriptionStats
                         )
                     }
                 }
@@ -296,6 +333,17 @@ fun AnalyticsScreen(
             }
         } else {
             item {
+                TradingCashflowChartCard(
+                    uiState = uiState,
+                    candles = computed.tradingCandles,
+                    onSelectCandleHaptic = {
+                        if (uiState.settings.hapticFeedback) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                )
+            }
+            item {
                 InteractiveCadenceCard(
                     uiState = uiState,
                     chartMode = chartMode,
@@ -331,6 +379,12 @@ fun AnalyticsScreen(
                 }
             }
             item {
+                SubscriptionsAnalyticsCard(
+                    uiState = uiState,
+                    summary = computed.subscriptionStats
+                )
+            }
+            item {
                 WalletFlowBreakdownCard(
                     uiState = uiState,
                     walletFlows = computed.walletFlows
@@ -342,13 +396,6 @@ fun AnalyticsScreen(
                     computed = computed
                 )
             }
-        }
-
-        item {
-            ActionableInsightsCard(
-                uiState = uiState,
-                computed = computed
-            )
         }
     }
 }

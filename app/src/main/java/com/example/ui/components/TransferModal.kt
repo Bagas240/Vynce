@@ -50,8 +50,14 @@ fun TransferModal(
 ) {
     if (!open || cards.size < 2) return
 
-    var fromCardId by remember(open) { mutableStateOf(cards.first().id) }
-    var toCardId by remember(open) { mutableStateOf(cards.getOrNull(1)?.id ?: cards.first().id) }
+    val activeCards = remember(cards) { cards.filter { !it.frozen } }
+    var fromCardId by remember(open) {
+        mutableStateOf((activeCards.firstOrNull() ?: cards.first()).id)
+    }
+    var toCardId by remember(open) {
+        val second = activeCards.firstOrNull { it.id != fromCardId } ?: cards.firstOrNull { it.id != fromCardId }
+        mutableStateOf(second?.id ?: cards.first().id)
+    }
     var amountText by remember(open) { mutableStateOf("") }
     var noteText by remember(open) { mutableStateOf("") }
 
@@ -60,11 +66,15 @@ fun TransferModal(
 
     LaunchedEffect(open, cards) {
         if (open && cards.size >= 2) {
-            if (cards.none { it.id == fromCardId }) {
-                fromCardId = cards.first().id
+            val fromCardCurrent = cards.firstOrNull { it.id == fromCardId }
+            if (fromCardCurrent == null || (fromCardCurrent.frozen && activeCards.isNotEmpty())) {
+                fromCardId = (activeCards.firstOrNull() ?: cards.first()).id
             }
-            if (cards.none { it.id == toCardId } || toCardId == fromCardId) {
-                toCardId = cards.firstOrNull { it.id != fromCardId }?.id ?: cards.first().id
+            val toCardCurrent = cards.firstOrNull { it.id == toCardId }
+            if (toCardCurrent == null || toCardId == fromCardId || (toCardCurrent.frozen && activeCards.any { it.id != fromCardId })) {
+                toCardId = activeCards.firstOrNull { it.id != fromCardId }?.id
+                    ?: cards.firstOrNull { it.id != fromCardId }?.id
+                    ?: cards.first().id
             }
         }
     }
@@ -109,7 +119,7 @@ fun TransferModal(
                     modifier = Modifier.weight(1f)
                 ) {
                     OutlinedTextField(
-                        value = fromCard.title,
+                        value = if (fromCard.frozen) "${fromCard.title} (Frozen)" else fromCard.title,
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("From wallet") },
@@ -126,11 +136,16 @@ fun TransferModal(
                     ) {
                         cards.forEach { card ->
                             DropdownMenuItem(
-                                text = { Text(card.title) },
+                                text = {
+                                    Text(if (card.frozen) "${card.title} (Frozen)" else card.title)
+                                },
+                                enabled = !card.frozen,
                                 onClick = {
                                     fromCardId = card.id
                                     if (toCardId == card.id) {
-                                        toCardId = cards.firstOrNull { it.id != card.id }?.id ?: card.id
+                                        toCardId = activeCards.firstOrNull { it.id != card.id }?.id
+                                            ?: cards.firstOrNull { it.id != card.id }?.id
+                                            ?: card.id
                                     }
                                     fromExpanded = false
                                 }
@@ -145,7 +160,7 @@ fun TransferModal(
                     modifier = Modifier.weight(1f)
                 ) {
                     OutlinedTextField(
-                        value = toCard.title,
+                        value = if (toCard.frozen) "${toCard.title} (Frozen)" else toCard.title,
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("To wallet") },
@@ -162,7 +177,10 @@ fun TransferModal(
                     ) {
                         cards.filter { it.id != fromCardId }.forEach { card ->
                             DropdownMenuItem(
-                                text = { Text(card.title) },
+                                text = {
+                                    Text(if (card.frozen) "${card.title} (Frozen)" else card.title)
+                                },
+                                enabled = !card.frozen,
                                 onClick = {
                                     toCardId = card.id
                                     toExpanded = false
@@ -202,8 +220,16 @@ fun TransferModal(
             val parsedAmount = remember(amountText, primaryCurrency) {
                 parseMoneyInput(amountText, primaryCurrency)
             }
-            val canSubmit = parsedAmount != null && parsedAmount > 0.0 && fromCardId != toCardId
-            if (fromCardId == toCardId) {
+            val frozenInvolved = fromCard.frozen || toCard.frozen
+            val canSubmit = parsedAmount != null && parsedAmount > 0.0 && fromCardId != toCardId && !frozenInvolved
+            if (frozenInvolved) {
+                val frozenName = if (fromCard.frozen) fromCard.title else toCard.title
+                Text(
+                    text = "Kartu $frozenName sedang dibekukan (Frozen). Transfer tidak tersedia.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else if (fromCardId == toCardId) {
                 Text(
                     text = "Select two different wallets to transfer.",
                     style = MaterialTheme.typography.labelSmall,
@@ -212,7 +238,7 @@ fun TransferModal(
             }
 
             VyncePrimaryButton(
-                text = "Confirm transfer",
+                text = if (frozenInvolved) "Kartu dibekukan (Frozen)" else "Confirm transfer",
                 enabled = canSubmit,
                 onClick = {
                     val amt = parsedAmount ?: return@VyncePrimaryButton

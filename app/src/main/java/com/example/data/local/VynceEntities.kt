@@ -18,6 +18,8 @@ import com.example.model.PotBadgeColor
 import com.example.model.PotTransaction
 import com.example.model.SavingPot
 import com.example.model.SpendingCategory
+import com.example.model.SubscriptionCycle
+import com.example.model.SubscriptionItem
 import com.example.model.ThemeMode
 import com.example.model.TransactionItem
 import com.example.model.TransactionKind
@@ -185,6 +187,65 @@ data class AppSettingsEntity(
     val githubRepo: String = AppSettings.DEFAULT_GITHUB_REPO,
     val lastUpdateCheckMs: Long = 0L,
     val autoRecordReceiptScan: Boolean = true
+)
+
+@Entity(
+    tableName = "subscriptions",
+    indices = [
+        Index(value = ["sortOrder"], name = "index_subscriptions_sortOrder"),
+        Index(value = ["expiryDate"], name = "index_subscriptions_expiryDate")
+    ]
+)
+data class SubscriptionEntity(
+    @PrimaryKey val id: String,
+    val createdAt: Long,
+    val sortOrder: Int = 0,
+    val name: String,
+    val brandKey: String,
+    val planLabel: String,
+    val amount: Double,
+    val cycle: String,
+    val subscribedDate: String,
+    val expiryDate: String,
+    val walletCardId: String,
+    val color: String,
+    val autoRenew: Boolean,
+    val active: Boolean,
+    val notes: String
+)
+
+fun SubscriptionEntity.toDomain() = SubscriptionItem(
+    id = id,
+    name = VaultCrypto.decrypt(name),
+    brandKey = brandKey,
+    planLabel = VaultCrypto.decrypt(planLabel),
+    amount = amount,
+    cycle = SubscriptionCycle.fromValue(cycle),
+    subscribedDate = subscribedDate,
+    expiryDate = expiryDate,
+    walletCardId = walletCardId,
+    color = CardColorKey.fromKey(color),
+    autoRenew = autoRenew,
+    active = active,
+    notes = VaultCrypto.decrypt(notes)
+)
+
+fun SubscriptionItem.toEntity(createdAt: Long, sortOrder: Int = 0) = SubscriptionEntity(
+    id = id,
+    createdAt = createdAt,
+    sortOrder = sortOrder,
+    name = VaultCrypto.encrypt(name),
+    brandKey = brandKey,
+    planLabel = VaultCrypto.encrypt(planLabel),
+    amount = amount,
+    cycle = cycle.value,
+    subscribedDate = subscribedDate,
+    expiryDate = expiryDate,
+    walletCardId = walletCardId,
+    color = color.key,
+    autoRenew = autoRenew,
+    active = active,
+    notes = VaultCrypto.encrypt(notes)
 )
 
 fun WalletCardEntity.toDomain(): WalletCard {

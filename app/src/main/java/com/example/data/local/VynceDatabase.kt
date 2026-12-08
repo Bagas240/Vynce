@@ -18,9 +18,10 @@ import com.example.model.AppSettings
         NotificationEntity::class,
         CustomCategoryEntity::class,
         UserProfileEntity::class,
-        AppSettingsEntity::class
+        AppSettingsEntity::class,
+        SubscriptionEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class VynceDatabase : RoomDatabase() {
@@ -29,6 +30,38 @@ abstract class VynceDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var instance: VynceDatabase? = null
+
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS subscriptions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        createdAt INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL DEFAULT 0,
+                        name TEXT NOT NULL,
+                        brandKey TEXT NOT NULL,
+                        planLabel TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        cycle TEXT NOT NULL,
+                        subscribedDate TEXT NOT NULL,
+                        expiryDate TEXT NOT NULL,
+                        walletCardId TEXT NOT NULL,
+                        color TEXT NOT NULL,
+                        autoRenew INTEGER NOT NULL DEFAULT 1,
+                        active INTEGER NOT NULL DEFAULT 1,
+                        notes TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_subscriptions_sortOrder ON subscriptions(sortOrder)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_subscriptions_expiryDate ON subscriptions(expiryDate)"
+                )
+            }
+        }
 
         private val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -177,7 +210,8 @@ abstract class VynceDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
-                        MIGRATION_9_10
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .fallbackToDestructiveMigration(true)
                     .build()

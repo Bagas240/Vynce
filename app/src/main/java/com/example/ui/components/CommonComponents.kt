@@ -236,38 +236,30 @@ fun VynceHeroCard(
 ) {
     val isDark = VynceTheme.colors.isDark
     val base = VynceTheme.colors.heroContainer
-    val heroBrush = remember(base, isDark) {
+    val lightHeroBrush = remember(base) {
         Brush.linearGradient(
-            colors = if (isDark) {
-                listOf(
-                    lerp(base, Color(0xFF284D76), 0.25f),
-                    base,
-                    lerp(base, Color(0xFF112134), 0.35f)
-                )
-            } else {
-                listOf(
-                    lerp(base, Color.White, 0.10f),
-                    base,
-                    lerp(base, Color(0xFF0A2B52), 0.08f)
-                )
-            }
+            colors = listOf(
+                lerp(base, Color.White, 0.08f),
+                base,
+                lerp(base, Color(0xFF0A2B52), 0.06f)
+            )
         )
     }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = Color.Transparent,
+        color = if (isDark) base else Color.Transparent,
         contentColor = VynceTheme.colors.onHeroContainer,
         border = BorderStroke(
             1.dp,
-            if (isDark) MaterialTheme.colorScheme.outlineVariant
+            if (isDark) Color(0xFF215A9C)
             else Color.White.copy(alpha = 0.24f)
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(heroBrush)
+                .then(if (isDark) Modifier else Modifier.background(lightHeroBrush))
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             content = content

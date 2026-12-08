@@ -364,6 +364,25 @@ object CardArtworkStore {
         }
     }
 
+    fun pruneUnusedFiles(context: Context, referencedPaths: Set<String>) {
+        runCatching {
+            val dir = artworkDir(context)
+            if (!dir.exists()) return
+            val keepCanonical = referencedPaths.mapNotNull { raw ->
+                runCatching { File(raw).canonicalPath }.getOrNull()
+            }.toHashSet()
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    val canonical = runCatching { file.canonicalPath }.getOrNull() ?: file.absolutePath
+                    if (canonical !in keepCanonical) {
+                        bitmapCache.remove(file.absolutePath)
+                        file.delete()
+                    }
+                }
+            }
+        }
+    }
+
     fun clearAll(context: Context) {
         bitmapCache.evictAll()
         runCatching {

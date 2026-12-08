@@ -68,6 +68,7 @@ import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.SavingsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.SubscriptionsScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.theme.VynceAppTheme
 
@@ -143,7 +144,8 @@ private fun PageId.tabOrder(): Int = when (this) {
     PageId.ANALYTICS -> 2
     PageId.DEBTS -> 3
     PageId.SAVINGS -> 4
-    PageId.SETTINGS -> 5
+    PageId.SUBSCRIPTIONS -> 5
+    PageId.SETTINGS -> 6
 }
 
 @Composable
@@ -344,11 +346,22 @@ private fun AuthenticatedAppContent(
                         onUpdatePotAutoSave = viewModel::updatePotAutoSave,
                         onRunAutoSaveNow = viewModel::runAutoSaveForPot
                     )
+                    PageId.SUBSCRIPTIONS -> SubscriptionsScreen(
+                        uiState = uiState,
+                        widthSizeClass = widthSizeClass,
+                        onAddSubscription = viewModel::addSubscription,
+                        onUpdateSubscription = viewModel::updateSubscription,
+                        onDeleteSubscription = viewModel::deleteSubscription,
+                        onToggleSubscriptionActive = viewModel::toggleSubscriptionActive,
+                        onReorderSubscriptions = viewModel::reorderSubscriptions,
+                        onRenewSubscription = viewModel::renewSubscription
+                    )
                     PageId.SETTINGS -> SettingsScreen(
                         uiState = uiState,
                         appVersionName = viewModel.appVersionName,
                         widthSizeClass = widthSizeClass,
                         onUpdateProfile = viewModel::updateProfile,
+                        onChangePin = viewModel::changePin,
                         onSelectCurrency = viewModel::setPrimaryCurrency,
                         onSelectTheme = viewModel::setTheme,
                         onToggleTransactionAlerts = viewModel::toggleTransactionAlerts,

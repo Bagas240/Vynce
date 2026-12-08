@@ -18,12 +18,20 @@ import com.example.model.DebtStatus
 import com.example.model.PotBadgeColor
 import com.example.model.SavingPot
 import com.example.model.SpendingCategory
+import com.example.model.StreakArchetype
+import com.example.model.StreakLevelMeta
 import com.example.model.StreakTier
+import com.example.model.SubscriptionBrand
+import com.example.model.SubscriptionCycle
+import com.example.model.SubscriptionItem
+import com.example.model.SubscriptionStatus
 import com.example.model.TransactionItem
 import com.example.model.TransactionKind
 import com.example.model.VyncePersistedState
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
+import com.example.model.computeNextSubscriptionExpiry
+import com.example.model.evaluateSubscriptionStatus
 import com.example.model.parseMoneyInput
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -1235,5 +1243,264 @@ class VynceCoreTests {
         assertEquals(1, computed.expenseCategories.size)
         assertEquals("Gadget & Hobi", computed.expenseCategories.first().displayName)
         assertEquals("laptop_mac", computed.expenseCategories.first().icon)
+    }
+
+    @Test
+    fun subscriptionBrandAutoDetectionMatchesOnlySpecifiedNineBrands() {
+        assertEquals(SubscriptionBrand.SPOTIFY, SubscriptionBrand.detectFromName("Spotify Premium"))
+        assertEquals(SubscriptionBrand.YOUTUBE_MUSIC, SubscriptionBrand.detectFromName("YouTube Music Family"))
+        assertEquals(SubscriptionBrand.YOUTUBE_PREMIUM, SubscriptionBrand.detectFromName("YouTube Premium"))
+        assertEquals(SubscriptionBrand.APPLE_MUSIC, SubscriptionBrand.detectFromName("Apple Music"))
+        assertEquals(SubscriptionBrand.WEBTOON, SubscriptionBrand.detectFromName("LINE Webtoon Coins"))
+        assertEquals(SubscriptionBrand.GOOGLE_DRIVE, SubscriptionBrand.detectFromName("Google Drive 200GB"))
+        assertEquals(SubscriptionBrand.GOOGLE_DRIVE, SubscriptionBrand.detectFromName("Google One"))
+        assertEquals(SubscriptionBrand.WHATSAPP, SubscriptionBrand.detectFromName("WhatsApp Business"))
+        assertEquals(SubscriptionBrand.INSTAGRAM, SubscriptionBrand.detectFromName("Instagram Verified"))
+        assertEquals(SubscriptionBrand.X, SubscriptionBrand.detectFromName("X Premium"))
+        assertEquals(SubscriptionBrand.X, SubscriptionBrand.detectFromName("X"))
+        // Ensure "Netflix" or unrelated words containing 'x' do not match X logo
+        assertEquals(SubscriptionBrand.CUSTOM, SubscriptionBrand.detectFromName("Netflix Ultra HD"))
+    }
+
+    @Test
+    fun subscriptionStatusEvaluatesOverdueDueTodayDueSoonActiveAndPaused() {
+        val today = java.time.LocalDate.of(2026, 12, 8)
+        val base = SubscriptionItem(
+            id = "sub_1",
+            name = "Spotify",
+            brandKey = SubscriptionBrand.SPOTIFY.key,
+            planLabel = "Individual",
+            amount = 4.0,
+            cycle = SubscriptionCycle.MONTHLY,
+            subscribedDate = "2026-11-06",
+            expiryDate = "2026-12-06",
+            active = true
+        )
+
+        val overdue = evaluateSubscriptionStatus(base, today)
+        assertEquals(SubscriptionStatus.OVERDUE, overdue.status)
+        assertEquals("Telat 2 hari", overdue.badgeText)
+
+        val dueToday = evaluateSubscriptionStatus(base.copy(expiryDate = "2026-12-08"), today)
+        assertEquals(SubscriptionStatus.DUE_TODAY, dueToday.status)
+        assertEquals("Bayar hari ini", dueToday.badgeText)
+
+        val dueSoon = evaluateSubscriptionStatus(base.copy(expiryDate = "2026-12-10"), today)
+        assertEquals(SubscriptionStatus.DUE_SOON, dueSoon.status)
+        assertEquals("2 hari lagi", dueSoon.badgeText)
+
+        val active = evaluateSubscriptionStatus(base.copy(expiryDate = "2026-12-25"), today)
+        assertEquals(SubscriptionStatus.ACTIVE, active.status)
+
+        val paused = evaluateSubscriptionStatus(base.copy(active = false), today)
+        assertEquals(SubscriptionStatus.PAUSED, paused.status)
+
+        assertEquals(
+            java.time.LocalDate.of(2026, 12, 15),
+            computeNextSubscriptionExpiry(today, SubscriptionCycle.WEEKLY)
+        )
+        assertEquals(
+            java.time.LocalDate.of(2027, 1, 8),
+            computeNextSubscriptionExpiry(today, SubscriptionCycle.MONTHLY)
+        )
+        assertEquals(
+            java.time.LocalDate.of(2027, 12, 8),
+            computeNextSubscriptionExpiry(today, SubscriptionCycle.YEARLY)
+        )
+    }
+
+    @Test
+    fun persistedStateRoundTripsWithSubscriptionsAndProfileDetails() {
+        val codec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val state = VyncePersistedState(
+            cards = VynceDefaults.initialCards,
+            transactions = emptyList(),
+            savingsPots = emptyList(),
+            debts = emptyList(),
+            profile = VynceDefaults.initialProfile.copy(
+                email = "bagas@vynce.id",
+                phone = "+628123456789",
+                taxResidency = "Indonesia"
+            ),
+            settings = VynceDefaults.initialSettings,
+            notifications = emptyList(),
+            subscriptions = listOf(
+                SubscriptionItem(
+                    id = "sub_sp",
+                    name = "Spotify",
+                    brandKey = SubscriptionBrand.SPOTIFY.key,
+                    planLabel = "Duo",
+                    amount = 5.5,
+                    cycle = SubscriptionCycle.MONTHLY,
+                    subscribedDate = "2026-12-01",
+                    expiryDate = "2027-01-01"
+                )
+            )
+        )
+        val decoded = codec.decodeFromString<VyncePersistedState>(codec.encodeToString(state))
+        assertEquals(1, decoded.subscriptions.size)
+        assertEquals(SubscriptionBrand.SPOTIFY, decoded.subscriptions.first().resolvedBrand)
+        assertEquals("bagas@vynce.id", decoded.profile.email)
+        assertEquals("+628123456789", decoded.profile.phone)
+        assertEquals("Indonesia", decoded.profile.taxResidency)
+    }
+
+    @Test
+    fun streakLevel30ProgressionCoversAllThirtyLevelsAndEgg() {
+        val levels = StreakLevelMeta.LEVELS_30
+        assertEquals(30, levels.size)
+        for (i in levels.indices) {
+            assertEquals(i + 1, levels[i].level)
+            if (i > 0) {
+                assertTrue(levels[i].minDays > levels[i - 1].minDays)
+            }
+        }
+        val egg = StreakLevelMeta.fromDays(0)
+        assertEquals(0, egg.level)
+        assertEquals(StreakArchetype.EGG, egg.archetype)
+        assertEquals(1, StreakLevelMeta.fromDays(1).level)
+        assertEquals(15, StreakLevelMeta.fromDays(50).level)
+        assertEquals(30, StreakLevelMeta.fromDays(365).level)
+        assertEquals(30, StreakLevelMeta.fromDays(999).level)
+    }
+
+    @Test
+    fun frozenCardValidationBlocksTransactionsAndTransfers() {
+        val activeCard = WalletCard(
+            id = "c_active",
+            type = WalletItemType.CARD,
+            category = "Bank",
+            title = "BCA Utama",
+            currency = "IDR",
+            balance = 500.0,
+            number = "1234",
+            change = "",
+            color = CardColorKey.CARD_MINT,
+            icon = "credit_card",
+            frozen = false,
+            allocationGroup = AllocationGroup.CASH
+        )
+        val frozenCard = activeCard.copy(
+            id = "c_frozen",
+            title = "Mandiri Beku",
+            frozen = true
+        )
+        val cards = listOf(activeCard, frozenCard)
+
+        assertNull(VynceRepository.validateCardsNotFrozen(cards, "c_active", null))
+
+        val blockedSource = VynceRepository.validateCardsNotFrozen(cards, "c_frozen")
+        assertTrue(blockedSource is com.example.data.WalletActionOutcome.BlockedFrozen)
+        assertEquals("Mandiri Beku", blockedSource?.cardTitle)
+
+        val blockedDest = VynceRepository.validateCardsNotFrozen(cards, "c_active", "c_frozen")
+        assertTrue(blockedDest is com.example.data.WalletActionOutcome.BlockedFrozen)
+        assertEquals("Mandiri Beku", blockedDest?.cardTitle)
+    }
+
+    @Test
+    fun analyticsCalculatorComputesTradingCandlesTopWalletAndSubscriptions() {
+        val t0 = 1_765_000_000_000L
+        val cardA = WalletCard(
+            id = "c_bca",
+            type = WalletItemType.CARD,
+            category = "Bank BCA",
+            title = "BCA Debit",
+            currency = "IDR",
+            balance = 800.0,
+            number = "4242",
+            change = "",
+            color = CardColorKey.CARD_MINT,
+            icon = "credit_card",
+            frozen = false,
+            allocationGroup = AllocationGroup.CASH
+        )
+        val cardB = cardA.copy(
+            id = "c_gopay",
+            category = "E-Wallet",
+            title = "GoPay",
+            balance = 120.0,
+            number = "0812"
+        )
+        val txs = listOf(
+            TransactionItem(
+                id = "t1",
+                kind = TransactionKind.INCOME,
+                title = "Gaji",
+                subtitle = "Perusahaan",
+                amount = 500.0,
+                category = SpendingCategory.SALARY_TRANSFERS,
+                cardId = "c_bca",
+                icon = "account_balance",
+                timestamp = "01/12",
+                createdAtMillis = t0 - 2 * 86_400_000L
+            ),
+            TransactionItem(
+                id = "t2",
+                kind = TransactionKind.EXPENSE,
+                title = "Belanja",
+                subtitle = "Supermarket",
+                amount = 150.0,
+                category = SpendingCategory.GROCERIES_DINING,
+                cardId = "c_bca",
+                icon = "shopping_bag",
+                timestamp = "02/12",
+                createdAtMillis = t0 - 86_400_000L
+            ),
+            TransactionItem(
+                id = "t3",
+                kind = TransactionKind.EXPENSE,
+                title = "Kopi",
+                subtitle = "Cafe",
+                amount = 20.0,
+                category = SpendingCategory.COFFEE_LEISURE,
+                cardId = "c_gopay",
+                icon = "local_cafe",
+                timestamp = "03/12",
+                createdAtMillis = t0
+            )
+        )
+        val subs = listOf(
+            SubscriptionItem(
+                id = "s1",
+                name = "Spotify",
+                brandKey = SubscriptionBrand.SPOTIFY.key,
+                amount = 10.0,
+                cycle = SubscriptionCycle.MONTHLY,
+                subscribedDate = "2026-11-20",
+                expiryDate = "2026-12-08",
+                walletCardId = "c_bca",
+                active = true
+            ),
+            SubscriptionItem(
+                id = "s2",
+                name = "Google Drive",
+                brandKey = SubscriptionBrand.GOOGLE_DRIVE.key,
+                amount = 24.0,
+                cycle = SubscriptionCycle.YEARLY,
+                subscribedDate = "2026-01-01",
+                expiryDate = "2027-01-01",
+                walletCardId = "c_bca",
+                active = true
+            )
+        )
+
+        val computed = com.example.ui.screens.AnalyticsCalculator.compute(
+            scopedTransactions = txs,
+            cards = listOf(cardA, cardB),
+            savingsPots = emptyList(),
+            debts = emptyList(),
+            period = com.example.ui.screens.AnalyticsViewKey.ALL,
+            nowMs = t0,
+            subscriptions = subs
+        )
+
+        assertTrue(computed.tradingCandles.size >= 2)
+        assertEquals("c_bca", computed.mostUsedWallet?.cardId)
+        assertEquals(2, computed.mostUsedWallet?.txCount)
+        assertEquals("Groceries & Dining", computed.topExpenseCategory?.displayName)
+        assertEquals(2, computed.subscriptionStats.activeCount)
+        assertEquals(12.0, computed.subscriptionStats.monthlyBurn, 0.01)
+        assertEquals(144.0, computed.subscriptionStats.yearlyProjection, 0.05)
     }
 }

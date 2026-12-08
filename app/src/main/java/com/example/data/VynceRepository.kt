@@ -33,12 +33,16 @@ import com.example.model.PotBadgeColor
 import com.example.model.PotTransaction
 import com.example.model.SavingPot
 import com.example.model.SpendingCategory
+import com.example.model.SubscriptionBrand
+import com.example.model.SubscriptionCycle
+import com.example.model.SubscriptionItem
 import com.example.model.TransactionItem
 import com.example.model.TransactionKind
 import com.example.model.UserProfile
 import com.example.model.VyncePersistedState
 import com.example.model.WalletCard
 import com.example.model.WalletItemType
+import com.example.model.computeNextSubscriptionExpiry
 import com.example.nfc.EmoneyIssuer
 import com.example.nfc.EmoneyScanResult
 import kotlinx.coroutines.Dispatchers
@@ -71,8 +75,15 @@ import kotlin.math.round
 data class EmoneySyncOutcome(
     val card: WalletCard,
     val createdNew: Boolean,
-    val scanResult: EmoneyScanResult
+    val scanResult: EmoneyScanResult,
+    val blockedFrozen: Boolean = false
 )
+
+sealed interface WalletActionOutcome {
+    data object Success : WalletActionOutcome
+    data class BlockedFrozen(val cardTitle: String) : WalletActionOutcome
+    data object Rejected : WalletActionOutcome
+}
 
 class VynceRepository(
     private val database: VynceDatabase,
@@ -100,7 +111,8 @@ class VynceRepository(
         dao.observeSettings().map { it?.toDomain() ?: VynceDefaults.initialSettings }.distinctUntilChanged(),
         dao.observeNotifications().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
         dao.observeCustomCategories().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
-        dao.observePotTransactions().map { list -> list.map { it.toDomain() } }.distinctUntilChanged()
+        dao.observePotTransactions().map { list -> list.map { it.toDomain() } }.distinctUntilChanged(),
+        dao.observeSubscriptions().map { list -> list.map { it.toDomain() } }.distinctUntilChanged()
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         VyncePersistedState(
@@ -112,7 +124,8 @@ class VynceRepository(
             settings = values[5] as AppSettings,
             notifications = values[6] as List<NotificationItem>,
             customCategories = values[7] as List<CustomCategory>,
-            potTransactions = values[8] as List<PotTransaction>
+            potTransactions = values[8] as List<PotTransaction>,
+            subscriptions = values[9] as List<SubscriptionItem>
         )
     }
         .distinctUntilChanged()
@@ -166,6 +179,7 @@ class VynceRepository(
                 dao.clearDebts()
                 dao.clearNotifications()
                 dao.clearCustomCategories()
+                dao.clearSubscriptions()
                 dao.upsertProfile(VynceDefaults.initialProfile.toEntity())
                 dao.upsertSettings(VynceDefaults.initialSettings.toEntity())
                 dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
@@ -335,8 +349,9 @@ class VynceRepository(
             val milestoneNotif = NotificationItem(
                 id = uniqueId("n_streak", now),
                 title = "Yey, selamat! Streak $dayLabel!",
-                detail = if (outcome.streakDays in setOf(2, 3, 5, 7, 10, 14, 21, 30, 45)) {
-                    "Mantap! Karakter streak kamu naik level ke tier baru di hari ke-${outcome.streakDays}."
+                detail = if (com.example.model.StreakLevelMeta.LEVELS_30.any { it.minDays == outcome.streakDays }) {
+                    val newLv = com.example.model.StreakLevelMeta.fromDays(outcome.streakDays)
+                    "Mantap! Karakter streak naik ke Lv${newLv.level} (${newLv.title}) di hari ke-${outcome.streakDays}."
                 } else {
                     "Streak kamu tetap menyala hari ini ($dayLabel berturut-turut)."
                 },
@@ -460,10 +475,10 @@ class VynceRepository(
         category: SpendingCategory,
         cardId: String,
         customCategory: String? = null
-    ) {
-        if (!amount.isFinite()) return
+    ): WalletActionOutcome {
+        if (!amount.isFinite()) return WalletActionOutcome.Rejected
         val cleanAmount = round2(abs(amount))
-        if (!cleanAmount.isFinite() || cleanAmount <= 0.0) return
+        if (!cleanAmount.isFinite() || cleanAmount <= 0.0) return WalletActionOutcome.Rejected
 
         val now = System.currentTimeMillis()
         val cleanCustom = customCategory?.trim()?.takeIf { it.isNotEmpty() }
@@ -472,10 +487,15 @@ class VynceRepository(
             else cleanCustom ?: "Card expense"
         }
 
-        database.withTransaction {
+        val (outcome, celebration) = database.withTransaction {
             val cards = dao.getCardsOnce()
-            val targetCardEntity = cards.firstOrNull { it.id == cardId } ?: cards.firstOrNull() ?: return@withTransaction null
+            val requestedCard = if (cardId.isNotBlank()) cards.firstOrNull { it.id == cardId } else null
+            val targetCardEntity = requestedCard ?: cards.firstOrNull()
+                ?: return@withTransaction Pair(WalletActionOutcome.Rejected, null)
             val targetCardDomain = targetCardEntity.toDomain()
+            if (targetCardDomain.frozen) {
+                return@withTransaction Pair(WalletActionOutcome.BlockedFrozen(targetCardDomain.title), null)
+            }
             val targetCardTitle = targetCardDomain.title
             val targetCardId = targetCardEntity.id
             val icon = resolveTransactionIconInTx(kind, category, cleanCustom)
@@ -514,8 +534,10 @@ class VynceRepository(
                 )
                 dao.upsertNotification(notification.toEntity(createdAt = now))
             }
-            bumpStreakOnTransactionInTx(now)
-        }?.let { _streakCelebrations.tryEmit(it) }
+            Pair(WalletActionOutcome.Success, bumpStreakOnTransactionInTx(now))
+        }
+        celebration?.let { _streakCelebrations.tryEmit(it) }
+        return outcome
     }
 
     suspend fun transferBetweenWallets(
@@ -523,18 +545,26 @@ class VynceRepository(
         toCardId: String,
         amount: Double,
         note: String
-    ) {
-        if (!amount.isFinite() || fromCardId == toCardId) return
+    ): WalletActionOutcome {
+        if (!amount.isFinite() || fromCardId == toCardId) return WalletActionOutcome.Rejected
         val cleanAmount = round2(abs(amount))
-        if (!cleanAmount.isFinite() || cleanAmount <= 0.0) return
+        if (!cleanAmount.isFinite() || cleanAmount <= 0.0) return WalletActionOutcome.Rejected
 
         val now = System.currentTimeMillis()
-        database.withTransaction {
+        val (outcome, celebration) = database.withTransaction {
             val cards = dao.getCardsOnce()
-            val fromCardEntity = cards.firstOrNull { it.id == fromCardId } ?: return@withTransaction null
-            val toCardEntity = cards.firstOrNull { it.id == toCardId } ?: return@withTransaction null
+            val fromCardEntity = cards.firstOrNull { it.id == fromCardId }
+                ?: return@withTransaction Pair(WalletActionOutcome.Rejected, null)
+            val toCardEntity = cards.firstOrNull { it.id == toCardId }
+                ?: return@withTransaction Pair(WalletActionOutcome.Rejected, null)
             val fromCard = fromCardEntity.toDomain()
             val toCard = toCardEntity.toDomain()
+            if (fromCard.frozen) {
+                return@withTransaction Pair(WalletActionOutcome.BlockedFrozen(fromCard.title), null)
+            }
+            if (toCard.frozen) {
+                return@withTransaction Pair(WalletActionOutcome.BlockedFrozen(toCard.title), null)
+            }
             val settings = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
 
             val resolvedTitle = note.trim().ifEmpty { "Transfer to ${toCard.title}" }
@@ -571,8 +601,10 @@ class VynceRepository(
                 )
                 dao.upsertNotification(notification.toEntity(createdAt = now))
             }
-            bumpStreakOnTransactionInTx(now)
-        }?.let { _streakCelebrations.tryEmit(it) }
+            Pair(WalletActionOutcome.Success, bumpStreakOnTransactionInTx(now))
+        }
+        celebration?.let { _streakCelebrations.tryEmit(it) }
+        return outcome
     }
 
     suspend fun updateTransaction(
@@ -584,25 +616,39 @@ class VynceRepository(
         cardId: String,
         toCardId: String?,
         customCategory: String?
-    ): Boolean {
-        if (!amount.isFinite()) return false
+    ): WalletActionOutcome {
+        if (!amount.isFinite()) return WalletActionOutcome.Rejected
         val cleanAmount = round2(abs(amount))
-        if (!cleanAmount.isFinite() || cleanAmount <= 0.0) return false
-        if (kind == TransactionKind.TRANSFER && (toCardId.isNullOrBlank() || cardId == toCardId)) return false
+        if (!cleanAmount.isFinite() || cleanAmount <= 0.0) return WalletActionOutcome.Rejected
+        if (kind == TransactionKind.TRANSFER && (toCardId.isNullOrBlank() || cardId == toCardId)) {
+            return WalletActionOutcome.Rejected
+        }
 
         val now = System.currentTimeMillis()
         return database.withTransaction {
-            val existingEntity = dao.getTransactionById(txId) ?: return@withTransaction false
+            val existingEntity = dao.getTransactionById(txId) ?: return@withTransaction WalletActionOutcome.Rejected
             val existingDomain = existingEntity.toDomain()
             if (!existingDomain.isEditableAt(now)) {
-                return@withTransaction false
+                return@withTransaction WalletActionOutcome.Rejected
             }
 
             val cardEntities = dao.getCardsOnce()
             val domainCards = cardEntities.map { it.toDomain() }
-            val sourceCard = domainCards.firstOrNull { it.id == cardId } ?: return@withTransaction false
+            val frozenBlock = validateCardsNotFrozen(
+                domainCards,
+                existingDomain.cardId,
+                existingDomain.toCardId,
+                cardId,
+                toCardId
+            )
+            if (frozenBlock != null) {
+                return@withTransaction frozenBlock
+            }
+            val sourceCard = domainCards.firstOrNull { it.id == cardId }
+                ?: return@withTransaction WalletActionOutcome.Rejected
             val targetToCard = if (kind == TransactionKind.TRANSFER) {
-                domainCards.firstOrNull { it.id == toCardId } ?: return@withTransaction false
+                domainCards.firstOrNull { it.id == toCardId }
+                    ?: return@withTransaction WalletActionOutcome.Rejected
             } else null
 
             val cleanCustom = if (kind == TransactionKind.TRANSFER) null else customCategory?.trim()?.takeIf { it.isNotEmpty() }
@@ -649,16 +695,24 @@ class VynceRepository(
             }
             // Preserve original createdAt & timestamp so day/date remain locked
             dao.upsertTransaction(updatedTx.toEntity(createdAt = existingEntity.createdAt))
-            true
+            WalletActionOutcome.Success
         }
     }
 
-    suspend fun deleteTransaction(txId: String): Boolean {
+    suspend fun deleteTransaction(txId: String): WalletActionOutcome {
         return database.withTransaction {
-            val existingEntity = dao.getTransactionById(txId) ?: return@withTransaction false
+            val existingEntity = dao.getTransactionById(txId) ?: return@withTransaction WalletActionOutcome.Rejected
             val existingDomain = existingEntity.toDomain()
             val cardEntities = dao.getCardsOnce()
             val domainCards = cardEntities.map { it.toDomain() }
+            val frozenBlock = validateCardsNotFrozen(
+                domainCards,
+                existingDomain.cardId,
+                existingDomain.toCardId
+            )
+            if (frozenBlock != null) {
+                return@withTransaction frozenBlock
+            }
             val reconciledBalances = reconcileCardBalancesForDelete(domainCards, existingDomain)
             val modifiedEntities = cardEntities.mapNotNull { entity ->
                 val nextBal = reconciledBalances[entity.id]
@@ -670,7 +724,7 @@ class VynceRepository(
                 dao.upsertCards(modifiedEntities)
             }
             dao.deleteTransactionById(txId)
-            true
+            WalletActionOutcome.Success
         }
     }
 
@@ -781,6 +835,9 @@ class VynceRepository(
                 scanResult = scanResult,
                 nowMs = now
             )
+            if (outcome.card.frozen) {
+                return@withTransaction outcome.copy(blockedFrozen = true)
+            }
 
             // Persist the created/updated card & place it at front of wallet deck for immediate visibility
             val targetSortOrder = if (outcome.createdNew) 0 else {
@@ -861,11 +918,13 @@ class VynceRepository(
         }
     }
 
-    suspend fun toggleFreezeCard(cardId: String) {
-        database.withTransaction {
+    suspend fun toggleFreezeCard(cardId: String): Pair<String, Boolean>? {
+        return database.withTransaction {
             val cards = dao.getCardsOnce()
-            val card = cards.firstOrNull { it.id == cardId } ?: return@withTransaction
-            dao.upsertCard(card.copy(frozen = !card.frozen))
+            val card = cards.firstOrNull { it.id == cardId } ?: return@withTransaction null
+            val nextFrozen = !card.frozen
+            dao.upsertCard(card.copy(frozen = nextFrozen))
+            card.toDomain().title to nextFrozen
         }
     }
 
@@ -884,6 +943,7 @@ class VynceRepository(
         val sourceCardEntity = if (sourceCardId.isNotBlank()) {
             dao.getCardsOnce().firstOrNull { it.id == sourceCardId }
         } else null
+        if (sourceCardEntity?.frozen == true) return false
         val sourceCardDomain = sourceCardEntity?.toDomain()
         val appliedAmount = if (sourceCardEntity != null && isAutoSave) {
             min(clean, max(0.0, sourceCardEntity.balance))
@@ -972,13 +1032,20 @@ class VynceRepository(
         amount: Double,
         sourceCardId: String = "",
         note: String = ""
-    ) {
-        if (!amount.isFinite()) return
+    ): WalletActionOutcome {
+        if (!amount.isFinite()) return WalletActionOutcome.Rejected
         val clean = round2(abs(amount))
-        if (!clean.isFinite() || clean <= 0.0) return
+        if (!clean.isFinite() || clean <= 0.0) return WalletActionOutcome.Rejected
         val now = System.currentTimeMillis()
-        database.withTransaction {
-            val existing = dao.getPotById(potId) ?: return@withTransaction null
+        val (outcome, celebration) = database.withTransaction {
+            val existing = dao.getPotById(potId)
+                ?: return@withTransaction Pair(WalletActionOutcome.Rejected, null)
+            if (sourceCardId.isNotBlank()) {
+                val srcCard = dao.getCardsOnce().firstOrNull { it.id == sourceCardId }?.toDomain()
+                if (srcCard?.frozen == true) {
+                    return@withTransaction Pair(WalletActionOutcome.BlockedFrozen(srcCard.title), null)
+                }
+            }
             val recorded = executePotDepositInTx(
                 potEntity = existing,
                 depositAmount = clean,
@@ -987,21 +1054,35 @@ class VynceRepository(
                 isAutoSave = false,
                 now = now
             )
-            if (recorded) bumpStreakOnTransactionInTx(now) else null
-        }?.let { _streakCelebrations.tryEmit(it) }
+            if (recorded) {
+                Pair(WalletActionOutcome.Success, bumpStreakOnTransactionInTx(now))
+            } else {
+                Pair(WalletActionOutcome.Rejected, null)
+            }
+        }
+        celebration?.let { _streakCelebrations.tryEmit(it) }
+        return outcome
     }
 
-    suspend fun runAutoSaveForPot(potId: String): Boolean {
+    suspend fun runAutoSaveForPot(potId: String): WalletActionOutcome {
         val now = System.currentTimeMillis()
         val yearMonth = currentYearMonthKey(now)
-        var paid = false
-        val bumpedDays = database.withTransaction {
-            val existing = dao.getPotById(potId) ?: return@withTransaction null
+        val (outcome, bumpedDays) = database.withTransaction {
+            val existing = dao.getPotById(potId)
+                ?: return@withTransaction Pair(WalletActionOutcome.Rejected, null)
             val domain = existing.toDomain()
+            if (domain.autoSaveSourceCardId.isNotBlank()) {
+                val srcCard = dao.getCardsOnce().firstOrNull { it.id == domain.autoSaveSourceCardId }?.toDomain()
+                if (srcCard?.frozen == true) {
+                    return@withTransaction Pair(WalletActionOutcome.BlockedFrozen(srcCard.title), null)
+                }
+            }
             val remaining = (domain.goal - domain.saved).coerceAtLeast(domain.autoSaveMonthly)
             val amount = min(domain.autoSaveMonthly, remaining).coerceAtLeast(0.0)
-            if (amount <= 0.000001) return@withTransaction null
-            paid = executePotDepositInTx(
+            if (amount <= 0.000001) {
+                return@withTransaction Pair(WalletActionOutcome.Rejected, null)
+            }
+            val paid = executePotDepositInTx(
                 potEntity = existing,
                 depositAmount = amount,
                 sourceCardId = domain.autoSaveSourceCardId,
@@ -1010,10 +1091,14 @@ class VynceRepository(
                 now = now,
                 markAutoSaveMonth = yearMonth
             )
-            if (paid) bumpStreakOnTransactionInTx(now) else null
+            if (paid) {
+                Pair(WalletActionOutcome.Success, bumpStreakOnTransactionInTx(now))
+            } else {
+                Pair(WalletActionOutcome.Rejected, null)
+            }
         }
         bumpedDays?.let { _streakCelebrations.tryEmit(it) }
-        return paid
+        return outcome
     }
 
     suspend fun createPot(
@@ -1206,18 +1291,197 @@ class VynceRepository(
         dao.deleteDebtById(debtId)
     }
 
+    suspend fun addSubscription(
+        name: String,
+        brandKey: String,
+        planLabel: String,
+        amount: Double,
+        cycle: SubscriptionCycle,
+        subscribedDate: String,
+        expiryDate: String,
+        walletCardId: String,
+        color: CardColorKey,
+        autoRenew: Boolean,
+        notes: String
+    ): SubscriptionItem? {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return null
+        val safeAmount = if (amount.isFinite()) max(0.0, round2(amount)) else 0.0
+        val resolvedBrand = if (brandKey.isNotBlank() && SubscriptionBrand.fromKey(brandKey) != SubscriptionBrand.CUSTOM) {
+            SubscriptionBrand.fromKey(brandKey)
+        } else {
+            SubscriptionBrand.detectFromName(cleanName)
+        }
+        val today = LocalDate.now().toString()
+        val cleanSubDate = subscribedDate.trim().ifEmpty { today }
+        val cleanExpDate = expiryDate.trim().ifEmpty {
+            val baseDate = runCatching { LocalDate.parse(cleanSubDate) }.getOrElse { LocalDate.now() }
+            computeNextSubscriptionExpiry(baseDate, cycle).toString()
+        }
+        val now = System.currentTimeMillis()
+        val item = SubscriptionItem(
+            id = uniqueId("sub", now),
+            name = cleanName,
+            brandKey = resolvedBrand.key,
+            planLabel = planLabel.trim(),
+            amount = safeAmount,
+            cycle = cycle,
+            subscribedDate = cleanSubDate,
+            expiryDate = cleanExpDate,
+            walletCardId = walletCardId,
+            color = color,
+            autoRenew = autoRenew,
+            active = true,
+            notes = notes.trim()
+        )
+        database.withTransaction {
+            val existing = dao.getSubscriptionsOnce()
+            val updatedOrder = existing.mapIndexed { idx, entity -> entity.copy(sortOrder = idx + 1) }
+            if (updatedOrder.isNotEmpty()) {
+                dao.upsertSubscriptions(updatedOrder)
+            }
+            dao.upsertSubscription(item.toEntity(createdAt = now, sortOrder = 0))
+        }
+        return item
+    }
+
+    suspend fun updateSubscription(
+        id: String,
+        name: String,
+        brandKey: String,
+        planLabel: String,
+        amount: Double,
+        cycle: SubscriptionCycle,
+        subscribedDate: String,
+        expiryDate: String,
+        walletCardId: String,
+        color: CardColorKey,
+        autoRenew: Boolean,
+        active: Boolean,
+        notes: String
+    ): Boolean {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return false
+        val safeAmount = if (amount.isFinite()) max(0.0, round2(amount)) else 0.0
+        val resolvedBrand = if (brandKey.isNotBlank() && SubscriptionBrand.fromKey(brandKey) != SubscriptionBrand.CUSTOM) {
+            SubscriptionBrand.fromKey(brandKey)
+        } else {
+            SubscriptionBrand.detectFromName(cleanName)
+        }
+        return database.withTransaction {
+            val existing = dao.getSubscriptionById(id) ?: return@withTransaction false
+            dao.upsertSubscription(
+                existing.copy(
+                    name = VaultCrypto.encrypt(cleanName),
+                    brandKey = resolvedBrand.key,
+                    planLabel = VaultCrypto.encrypt(planLabel.trim()),
+                    amount = safeAmount,
+                    cycle = cycle.value,
+                    subscribedDate = subscribedDate.trim().ifEmpty { existing.subscribedDate },
+                    expiryDate = expiryDate.trim().ifEmpty { existing.expiryDate },
+                    walletCardId = walletCardId,
+                    color = color.key,
+                    autoRenew = autoRenew,
+                    active = active,
+                    notes = VaultCrypto.encrypt(notes.trim())
+                )
+            )
+            true
+        }
+    }
+
+    suspend fun deleteSubscription(id: String) {
+        dao.deleteSubscriptionById(id)
+    }
+
+    suspend fun toggleSubscriptionActive(id: String) {
+        database.withTransaction {
+            val existing = dao.getSubscriptionById(id) ?: return@withTransaction
+            dao.upsertSubscription(existing.copy(active = !existing.active))
+        }
+    }
+
+    suspend fun reorderSubscriptions(orderedIds: List<String>) {
+        val current = dao.getSubscriptionsOnce().associateBy { it.id }
+        val updated = orderedIds.mapIndexedNotNull { idx, id ->
+            current[id]?.copy(sortOrder = idx)
+        }
+        if (updated.isNotEmpty()) {
+            dao.upsertSubscriptions(updated)
+        }
+    }
+
+    suspend fun renewSubscription(id: String): WalletActionOutcome {
+        val now = System.currentTimeMillis()
+        val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+        val (outcome, bumpedDays) = database.withTransaction {
+            val entity = dao.getSubscriptionById(id)
+                ?: return@withTransaction Pair(WalletActionOutcome.Rejected, null)
+            val sub = entity.toDomain()
+            val cleanAmount = round2(abs(sub.amount))
+
+            if (sub.walletCardId.isNotBlank()) {
+                val cardEntity = dao.getCardsOnce().firstOrNull { it.id == sub.walletCardId }
+                if (cardEntity != null) {
+                    val cardDomain = cardEntity.toDomain()
+                    if (cardDomain.frozen) {
+                        return@withTransaction Pair(WalletActionOutcome.BlockedFrozen(cardDomain.title), null)
+                    }
+                    if (cleanAmount > 0.0) {
+                        val nextBal = max(0.0, round2(cardEntity.balance - cleanAmount))
+                        dao.upsertCard(cardEntity.copy(balance = nextBal))
+                        val tx = TransactionItem(
+                            id = uniqueId("t_sub", now),
+                            kind = TransactionKind.EXPENSE,
+                            title = "Langganan ${sub.name}",
+                            subtitle = "${cardDomain.title} · ${sub.cycle.label}",
+                            amount = cleanAmount,
+                            category = SpendingCategory.SUBSCRIPTIONS,
+                            cardId = cardEntity.id,
+                            icon = "credit_card",
+                            timestamp = formatShortTxTimestamp(now),
+                            createdAtMillis = now
+                        )
+                        dao.upsertTransaction(tx.toEntity(createdAt = now))
+                    }
+                }
+            }
+
+            val parsedExpiry = runCatching { LocalDate.parse(sub.expiryDate.trim()) }.getOrNull()
+            val baseDate = if (parsedExpiry != null && parsedExpiry.isAfter(today)) parsedExpiry else today
+            val nextExpiry = computeNextSubscriptionExpiry(baseDate, sub.cycle)
+
+            dao.upsertSubscription(
+                entity.copy(
+                    subscribedDate = today.toString(),
+                    expiryDate = nextExpiry.toString(),
+                    active = true
+                )
+            )
+            Pair(WalletActionOutcome.Success, bumpStreakOnTransactionInTx(now))
+        }
+        bumpedDays?.let { _streakCelebrations.tryEmit(it) }
+        return outcome
+    }
+
     suspend fun updateProfile(
         name: String,
-        username: String
+        username: String,
+        email: String = "",
+        phone: String = "",
+        taxResidency: String = ""
     ) {
         database.withTransaction {
             val currentEntity = dao.getProfileOnce() ?: VynceDefaults.initialProfile.toEntity()
             val currentDomain = currentEntity.toDomain()
             val cleanName = name.trim().ifEmpty { currentDomain.name }
-            val cleanUsername = username.trim().lowercase(Locale.US).ifEmpty { currentDomain.username }
+            val cleanUsername = username.trim().trimStart('@').lowercase(Locale.US).ifEmpty { currentDomain.username }
             val updatedDomain = currentDomain.copy(
                 name = cleanName,
                 username = cleanUsername,
+                email = email.trim(),
+                phone = phone.trim(),
+                taxResidency = taxResidency.trim(),
                 initials = computeInitials(cleanName)
             )
             dao.upsertProfile(
@@ -1229,12 +1493,35 @@ class VynceRepository(
         }
     }
 
+    suspend fun changePin(currentPin: String, newPin: String): Boolean {
+        if (newPin.length < 4) return false
+        val entity = dao.getProfileOnce() ?: return false
+        if (!entity.onboarded) return false
+        val currentMatches = withContext(Dispatchers.Default) {
+            VaultCrypto.verifyPin(currentPin, entity.pinHash, entity.pinSalt)
+        }
+        if (!currentMatches) return false
+        val (salt, hashBase64) = withContext(Dispatchers.Default) {
+            val s = VaultCrypto.generateSaltBase64()
+            val h = VaultCrypto.hashPin(newPin, s)
+            s to h
+        }
+        return database.withTransaction {
+            val fresh = dao.getProfileOnce() ?: return@withTransaction false
+            dao.upsertProfile(fresh.copy(pinHash = hashBase64, pinSalt = salt))
+            true
+        }
+    }
+
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         database.withTransaction {
             val current = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
             dao.upsertSettings(transform(current).toEntity())
         }
     }
+
+    suspend fun getReferencedArtworkPaths(): Set<String> =
+        dao.getCardsOnce().mapNotNull { it.toDomain().customImagePath.takeIf { p -> p.isNotBlank() } }.toSet()
 
     suspend fun checkForGitHubUpdates(
         currentVersion: String,
@@ -1255,6 +1542,12 @@ class VynceRepository(
         }
 
         if (appContext != null) {
+            if (!manual) {
+                val pm = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                if (pm?.isPowerSaveMode == true) {
+                    return UpdateCheckResult.UpToDate(currentVersion)
+                }
+            }
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             if (cm != null) {
                 val activeNetwork = cm.activeNetwork
@@ -1352,6 +1645,7 @@ class VynceRepository(
                 dao.clearDebts()
                 dao.clearNotifications()
                 dao.clearCustomCategories()
+                dao.clearSubscriptions()
 
                 if (normalizedCards.isEmpty()) {
                     dao.upsertCard(VynceDefaults.defaultEmoneyCard.toEntity(sortOrder = 0))
@@ -1398,6 +1692,13 @@ class VynceRepository(
                     dao.upsertCustomCategories(
                         parsed.customCategories.mapIndexed { idx, cat ->
                             cat.toEntity(createdAt = now + idx)
+                        }
+                    )
+                }
+                if (parsed.subscriptions.isNotEmpty()) {
+                    dao.upsertSubscriptions(
+                        parsed.subscriptions.mapIndexed { idx, sub ->
+                            sub.toEntity(createdAt = now - idx, sortOrder = idx)
                         }
                     )
                 }
@@ -1572,6 +1873,20 @@ class VynceRepository(
                     StreakTxOutcome(1, todayStr, nowMs, didAdvance = true, rescuedTolerance = false)
                 }
             }
+        }
+
+        internal fun validateCardsNotFrozen(
+            cards: List<WalletCard>,
+            vararg involvedCardIds: String?
+        ): WalletActionOutcome.BlockedFrozen? {
+            for (id in involvedCardIds) {
+                if (id.isNullOrBlank()) continue
+                val match = cards.firstOrNull { it.id == id }
+                if (match?.frozen == true) {
+                    return WalletActionOutcome.BlockedFrozen(match.title)
+                }
+            }
+            return null
         }
 
         internal fun reconcileCardBalancesForDelete(

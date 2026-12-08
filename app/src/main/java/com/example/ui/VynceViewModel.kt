@@ -7,6 +7,7 @@ import com.example.data.CardArtworkStore
 import com.example.data.EmoneySyncOutcome
 import com.example.data.VynceDefaults
 import com.example.data.VynceRepository
+import com.example.data.WalletActionOutcome
 import com.example.data.security.AppIntegrityGuard
 import com.example.data.security.VaultCrypto
 import com.example.data.update.ApkDownloadResult
@@ -26,6 +27,8 @@ import com.example.model.PageId
 import com.example.model.PotTransaction
 import com.example.model.SavingPot
 import com.example.model.SpendingCategory
+import com.example.model.SubscriptionCycle
+import com.example.model.SubscriptionItem
 import com.example.model.ThemeMode
 import com.example.model.TransactionItem
 import com.example.model.TransactionKind
@@ -63,6 +66,7 @@ data class VynceUiState(
     val notifications: List<NotificationItem> = VynceDefaults.initialNotifications,
     val customCategories: List<CustomCategory> = emptyList(),
     val potTransactions: List<PotTransaction> = emptyList(),
+    val subscriptions: List<SubscriptionItem> = emptyList(),
     val activePage: PageId = PageId.DASHBOARD,
     val quickAddOpen: Boolean = false,
     val quickAddInitialKind: TransactionKind = TransactionKind.INCOME,
@@ -204,6 +208,7 @@ class VynceViewModel(
             notifications = persisted.notifications,
             customCategories = persisted.customCategories,
             potTransactions = persisted.potTransactions,
+            subscriptions = persisted.subscriptions,
             activePage = nav.activePage,
             quickAddOpen = nav.quickAddOpen,
             quickAddInitialKind = nav.quickAddInitialKind,
@@ -587,7 +592,15 @@ class VynceViewModel(
     }
 
     fun openQuickAdd(kind: TransactionKind = TransactionKind.INCOME, cardId: String = "") {
-        val resolvedCardId = cardId.ifEmpty { uiState.value.cards.firstOrNull()?.id ?: "" }
+        val cards = uiState.value.cards
+        val requestedCard = cardId.takeIf { it.isNotEmpty() }?.let { id -> cards.firstOrNull { it.id == id } }
+        if (requestedCard?.frozen == true) {
+            showToast("Kartu ${requestedCard.title} sedang dibekukan (Frozen). Buka freeze di Wallet terlebih dahulu.")
+            return
+        }
+        val resolvedCardId = cardId.ifEmpty {
+            cards.firstOrNull { !it.frozen }?.id ?: cards.firstOrNull()?.id.orEmpty()
+        }
         navModalState.update {
             it.copy(
                 quickAddOpen = true,
@@ -631,14 +644,21 @@ class VynceViewModel(
         customCategory: String? = null
     ) {
         viewModelScope.launch {
-            repository.addTransaction(
-                kind = kind,
-                amount = amount,
-                title = title,
-                category = category,
-                cardId = cardId,
-                customCategory = customCategory
-            )
+            when (
+                val outcome = repository.addTransaction(
+                    kind = kind,
+                    amount = amount,
+                    title = title,
+                    category = category,
+                    cardId = cardId,
+                    customCategory = customCategory
+                )
+            ) {
+                is WalletActionOutcome.BlockedFrozen -> {
+                    showToast("Kartu ${outcome.cardTitle} sedang dibekukan (Frozen). Tidak dapat bertransaksi.")
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -653,29 +673,35 @@ class VynceViewModel(
         customCategory: String?
     ) {
         viewModelScope.launch {
-            val updated = repository.updateTransaction(
-                txId = txId,
-                kind = kind,
-                amount = amount,
-                title = title,
-                category = category,
-                cardId = cardId,
-                toCardId = toCardId,
-                customCategory = customCategory
-            )
-            if (updated) {
-                showToast("Transaksi berhasil diperbarui.")
-            } else {
-                showToast("Transaksi tidak bisa diubah setelah lewat 24 jam.")
+            when (
+                val outcome = repository.updateTransaction(
+                    txId = txId,
+                    kind = kind,
+                    amount = amount,
+                    title = title,
+                    category = category,
+                    cardId = cardId,
+                    toCardId = toCardId,
+                    customCategory = customCategory
+                )
+            ) {
+                WalletActionOutcome.Success -> showToast("Transaksi berhasil diperbarui.")
+                is WalletActionOutcome.BlockedFrozen -> {
+                    showToast("Kartu ${outcome.cardTitle} sedang dibekukan (Frozen). Transaksi tidak dapat diubah.")
+                }
+                WalletActionOutcome.Rejected -> showToast("Transaksi tidak bisa diubah setelah lewat 24 jam.")
             }
         }
     }
 
     fun deleteTransaction(txId: String) {
         viewModelScope.launch {
-            val deleted = repository.deleteTransaction(txId)
-            if (deleted) {
-                showToast("Riwayat transaksi dihapus.")
+            when (val outcome = repository.deleteTransaction(txId)) {
+                WalletActionOutcome.Success -> showToast("Riwayat transaksi dihapus.")
+                is WalletActionOutcome.BlockedFrozen -> {
+                    showToast("Kartu ${outcome.cardTitle} sedang dibekukan (Frozen). Riwayat tidak dapat dihapus.")
+                }
+                WalletActionOutcome.Rejected -> Unit
             }
         }
     }
@@ -712,8 +738,13 @@ class VynceViewModel(
         note: String
     ) {
         viewModelScope.launch {
-            repository.transferBetweenWallets(fromCardId, toCardId, amount, note)
-            showToast("Transfer completed.")
+            when (val outcome = repository.transferBetweenWallets(fromCardId, toCardId, amount, note)) {
+                WalletActionOutcome.Success -> showToast("Transfer selesai.")
+                is WalletActionOutcome.BlockedFrozen -> {
+                    showToast("Kartu ${outcome.cardTitle} sedang dibekukan (Frozen). Transfer dibatalkan.")
+                }
+                WalletActionOutcome.Rejected -> showToast("Transfer tidak valid.")
+            }
         }
     }
 
@@ -853,6 +884,10 @@ class VynceViewModel(
         }
         viewModelScope.launch {
             val outcome = repository.syncNfcEmoneyScan(result)
+            if (outcome.blockedFrozen) {
+                showToast("Kartu ${outcome.card.title} sedang dibekukan (Frozen). Buka freeze untuk sinkronisasi NFC.")
+                return@launch
+            }
             if (showDetectionSheet) {
                 navModalState.update {
                     it.copy(
@@ -878,14 +913,27 @@ class VynceViewModel(
 
     fun toggleFreezeCard(cardId: String) {
         viewModelScope.launch {
-            repository.toggleFreezeCard(cardId)
+            val toggled = repository.toggleFreezeCard(cardId)
+            if (toggled != null) {
+                val (title, isFrozen) = toggled
+                if (isFrozen) {
+                    showToast("$title dibekukan — semua transaksi & auto-pay diblokir.")
+                } else {
+                    showToast("$title aktif kembali dan siap bertransaksi.")
+                }
+            }
         }
     }
 
     fun topUpPot(potId: String, amount: Double, sourceCardId: String = "", note: String = "") {
         viewModelScope.launch {
-            repository.topUpPot(potId, amount, sourceCardId, note)
-            showToast("Setoran tabungan berhasil.")
+            when (val outcome = repository.topUpPot(potId, amount, sourceCardId, note)) {
+                WalletActionOutcome.Success -> showToast("Setoran tabungan berhasil.")
+                is WalletActionOutcome.BlockedFrozen -> {
+                    showToast("Kartu ${outcome.cardTitle} sedang dibekukan (Frozen). Pilih sumber lain.")
+                }
+                WalletActionOutcome.Rejected -> showToast("Setoran tabungan gagal diproses.")
+            }
         }
     }
 
@@ -969,11 +1017,12 @@ class VynceViewModel(
 
     fun runAutoSaveForPot(potId: String) {
         viewModelScope.launch {
-            val paid = repository.runAutoSaveForPot(potId)
-            if (paid) {
-                showToast("Bayar otomatis tabungan berhasil dicatat.")
-            } else {
-                showToast("Setoran auto-pay gagal atau saldo dompet tidak cukup.")
+            when (val outcome = repository.runAutoSaveForPot(potId)) {
+                WalletActionOutcome.Success -> showToast("Bayar otomatis tabungan berhasil dicatat.")
+                is WalletActionOutcome.BlockedFrozen -> {
+                    showToast("Kartu ${outcome.cardTitle} sedang dibekukan (Frozen). Auto-pay diblokir.")
+                }
+                WalletActionOutcome.Rejected -> showToast("Setoran auto-pay gagal atau saldo dompet tidak cukup.")
             }
         }
     }
@@ -1008,13 +1057,132 @@ class VynceViewModel(
         }
     }
 
-    fun updateProfile(
+    fun addSubscription(
         name: String,
-        username: String
+        brandKey: String,
+        planLabel: String,
+        amount: Double,
+        cycle: SubscriptionCycle,
+        subscribedDate: String,
+        expiryDate: String,
+        walletCardId: String,
+        color: CardColorKey,
+        autoRenew: Boolean,
+        notes: String
     ) {
         viewModelScope.launch {
-            repository.updateProfile(name, username)
-            showToast("Personal details updated.")
+            val created = repository.addSubscription(
+                name = name,
+                brandKey = brandKey,
+                planLabel = planLabel,
+                amount = amount,
+                cycle = cycle,
+                subscribedDate = subscribedDate,
+                expiryDate = expiryDate,
+                walletCardId = walletCardId,
+                color = color,
+                autoRenew = autoRenew,
+                notes = notes
+            )
+            if (created != null) {
+                showToast("Langganan ${created.name} ditambahkan.")
+            }
+        }
+    }
+
+    fun updateSubscription(
+        id: String,
+        name: String,
+        brandKey: String,
+        planLabel: String,
+        amount: Double,
+        cycle: SubscriptionCycle,
+        subscribedDate: String,
+        expiryDate: String,
+        walletCardId: String,
+        color: CardColorKey,
+        autoRenew: Boolean,
+        active: Boolean,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            val ok = repository.updateSubscription(
+                id = id,
+                name = name,
+                brandKey = brandKey,
+                planLabel = planLabel,
+                amount = amount,
+                cycle = cycle,
+                subscribedDate = subscribedDate,
+                expiryDate = expiryDate,
+                walletCardId = walletCardId,
+                color = color,
+                autoRenew = autoRenew,
+                active = active,
+                notes = notes
+            )
+            if (ok) {
+                showToast("Langganan diperbarui.")
+            }
+        }
+    }
+
+    fun deleteSubscription(id: String) {
+        viewModelScope.launch {
+            repository.deleteSubscription(id)
+            showToast("Langganan dihapus.")
+        }
+    }
+
+    fun toggleSubscriptionActive(id: String) {
+        viewModelScope.launch {
+            repository.toggleSubscriptionActive(id)
+        }
+    }
+
+    fun reorderSubscriptions(orderedIds: List<String>) {
+        viewModelScope.launch {
+            repository.reorderSubscriptions(orderedIds)
+        }
+    }
+
+    fun renewSubscription(id: String) {
+        viewModelScope.launch {
+            when (val outcome = repository.renewSubscription(id)) {
+                WalletActionOutcome.Success -> showToast("Langganan diperpanjang & masa aktif diperbarui.")
+                is WalletActionOutcome.BlockedFrozen -> {
+                    showToast("Kartu ${outcome.cardTitle} sedang dibekukan (Frozen). Perpanjangan diblokir.")
+                }
+                WalletActionOutcome.Rejected -> showToast("Gagal memperpanjang langganan.")
+            }
+        }
+    }
+
+    fun updateProfile(
+        name: String,
+        username: String,
+        email: String = "",
+        phone: String = "",
+        taxResidency: String = ""
+    ) {
+        viewModelScope.launch {
+            repository.updateProfile(name, username, email, phone, taxResidency)
+            showToast("Detail profil diperbarui.")
+        }
+    }
+
+    fun changePin(
+        currentPin: String,
+        newPin: String,
+        onResult: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val ok = repository.changePin(currentPin, newPin)
+            if (ok) {
+                AppIntegrityGuard.resetPinRateLimit()
+                showToast("PIN keamanan berhasil diperbarui.")
+            }
+            onResult(ok)
         }
     }
 

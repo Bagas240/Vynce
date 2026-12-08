@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +60,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,6 +100,7 @@ private val THEME_MODE_OPTIONS = listOf(
 
 private enum class SettingsModalKind {
     PERSONAL,
+    CHANGE_PIN,
     LINKED,
     CURRENCY,
     CATEGORIES,
@@ -110,7 +114,8 @@ fun SettingsScreen(
     uiState: VynceUiState,
     appVersionName: String,
     widthSizeClass: WindowWidthSizeClass,
-    onUpdateProfile: (String, String) -> Unit,
+    onUpdateProfile: (String, String, String, String, String) -> Unit,
+    onChangePin: (String, String, (Boolean) -> Unit) -> Unit,
     onSelectCurrency: (CurrencyCode) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleTransactionAlerts: () -> Unit,
@@ -266,7 +271,11 @@ fun SettingsScreen(
         }
 
         item {
-            VynceHeroCard(modifier = Modifier.vynceStaggeredReveal(0)) {
+            VynceHeroCard(
+                modifier = Modifier
+                    .vynceStaggeredReveal(0)
+                    .clickable { activeModal = SettingsModalKind.PERSONAL }
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -295,11 +304,22 @@ fun SettingsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val subIdentity = remember(uiState.profile.username, uiState.profile.initials) {
-                                if (uiState.profile.username.isNotBlank()) {
-                                    "@${uiState.profile.username}"
-                                } else {
-                                    uiState.profile.initials
+                            val subIdentity = remember(
+                                uiState.profile.username,
+                                uiState.profile.email,
+                                uiState.profile.initials
+                            ) {
+                                buildString {
+                                    if (uiState.profile.username.isNotBlank()) {
+                                        append("@${uiState.profile.username}")
+                                    } else {
+                                        append(uiState.profile.initials)
+                                    }
+                                    if (uiState.profile.email.isNotBlank()) {
+                                        append(" · ${uiState.profile.email}")
+                                    } else {
+                                        append(" · Ketuk untuk lengkapi profil")
+                                    }
                                 }
                             }
                             Text(
@@ -341,6 +361,8 @@ fun SettingsScreen(
                         AccountManagementSection(
                             uiState = uiState,
                             onOpenPersonal = { activeModal = SettingsModalKind.PERSONAL },
+                            onOpenSubscriptions = { onNavigate(PageId.SUBSCRIPTIONS) },
+                            onOpenChangePin = { activeModal = SettingsModalKind.CHANGE_PIN },
                             onOpenLinked = { activeModal = SettingsModalKind.LINKED },
                             onOpenCurrency = { activeModal = SettingsModalKind.CURRENCY }
                         )
@@ -381,6 +403,8 @@ fun SettingsScreen(
                 AccountManagementSection(
                     uiState = uiState,
                     onOpenPersonal = { activeModal = SettingsModalKind.PERSONAL },
+                    onOpenSubscriptions = { onNavigate(PageId.SUBSCRIPTIONS) },
+                    onOpenChangePin = { activeModal = SettingsModalKind.CHANGE_PIN },
                     onOpenLinked = { activeModal = SettingsModalKind.LINKED },
                     onOpenCurrency = { activeModal = SettingsModalKind.CURRENCY }
                 )
@@ -450,9 +474,18 @@ fun SettingsScreen(
             uiState = uiState,
             onPickAvatarPhoto = ::launchAvatarPicker,
             onDismiss = { activeModal = null },
-            onSave = { name, username ->
-                onUpdateProfile(name, username)
+            onSave = { name, username, email, phone, taxResidency ->
+                onUpdateProfile(name, username, email, phone, taxResidency)
                 activeModal = null
+            }
+        )
+        SettingsModalKind.CHANGE_PIN -> ChangePinSheet(
+            onDismiss = { activeModal = null },
+            onChangePin = { currentPin, newPin, onDone ->
+                onChangePin(currentPin, newPin) { ok ->
+                    onDone(ok)
+                    if (ok) activeModal = null
+                }
             }
         )
         SettingsModalKind.LINKED -> LinkedAccountsSheet(
@@ -556,6 +589,8 @@ fun SettingsScreen(
 private fun AccountManagementSection(
     uiState: VynceUiState,
     onOpenPersonal: () -> Unit,
+    onOpenSubscriptions: () -> Unit,
+    onOpenChangePin: () -> Unit,
     onOpenLinked: () -> Unit,
     onOpenCurrency: () -> Unit
 ) {
@@ -564,6 +599,12 @@ private fun AccountManagementSection(
     }
     val portfolioCount = remember(uiState.cards) {
         uiState.cards.count { it.type == WalletItemType.ASSET }
+    }
+    val profileSummary = remember(uiState.profile) {
+        listOf(uiState.profile.email, uiState.profile.phone, uiState.profile.taxResidency)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+            .ifBlank { "Lengkapi email, nomor HP & domisili" }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -580,8 +621,29 @@ private fun AccountManagementSection(
             SettingsActionRow(
                 icon = "person",
                 title = "Personal details",
+                subtitle = profileSummary,
                 onClick = onOpenPersonal,
                 tag = "settings_personal_details"
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsActionRow(
+                icon = "subscriptions",
+                title = "Langganan & Tagihan",
+                subtitle = if (uiState.subscriptions.isEmpty()) {
+                    "Kelola kartu langganan & masa expired"
+                } else {
+                    "${uiState.subscriptions.size} langganan tercatat"
+                },
+                onClick = onOpenSubscriptions,
+                tag = "settings_subscriptions_row"
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsActionRow(
+                icon = "lock",
+                title = "Ubah PIN Keamanan",
+                subtitle = "Perbarui PIN 6-digit akses vault",
+                onClick = onOpenChangePin,
+                tag = "settings_change_pin_row"
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingsActionRow(
@@ -1027,10 +1089,13 @@ private fun PersonalDetailsSheet(
     uiState: VynceUiState,
     onPickAvatarPhoto: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit
+    onSave: (String, String, String, String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(uiState.profile.name) }
     var username by remember { mutableStateOf(uiState.profile.username) }
+    var email by remember { mutableStateOf(uiState.profile.email) }
+    var phone by remember { mutableStateOf(uiState.profile.phone) }
+    var taxResidency by remember { mutableStateOf(uiState.profile.taxResidency) }
     val cleanedUsername = remember(username) {
         username.trim().trimStart('@').replace(" ", "")
     }
@@ -1097,7 +1162,7 @@ private fun PersonalDetailsSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Full name") },
+                label = { Text("Nama lengkap") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -1105,7 +1170,7 @@ private fun PersonalDetailsSheet(
             OutlinedTextField(
                 value = username,
                 onValueChange = { next -> username = next.filter { !it.isWhitespace() } },
-                label = { Text("Recovery username") },
+                label = { Text("Username pemulihan") },
                 prefix = { Text("@") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
@@ -1113,13 +1178,165 @@ private fun PersonalDetailsSheet(
                     .fillMaxWidth()
                     .testTag("personal_username_input")
             )
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = { Text("Email") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("personal_email_input")
+            )
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it },
+                label = { Text("Nomor HP") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("personal_phone_input")
+            )
+            OutlinedTextField(
+                value = taxResidency,
+                onValueChange = { taxResidency = it },
+                label = { Text("Domisili / Negara") },
+                placeholder = { Text("Contoh: Indonesia") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("personal_residency_input")
+            )
             VyncePrimaryButton(
-                text = "Save changes",
+                text = "Simpan profil",
                 enabled = name.isNotBlank() && cleanedUsername.length >= 3,
-                onClick = { onSave(name.trim(), cleanedUsername) },
+                onClick = {
+                    onSave(
+                        name.trim(),
+                        cleanedUsername,
+                        email.trim(),
+                        phone.trim(),
+                        taxResidency.trim()
+                    )
+                },
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .testTag("personal_save_button")
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChangePinSheet(
+    onDismiss: () -> Unit,
+    onChangePin: (String, String, (Boolean) -> Unit) -> Unit
+) {
+    var currentPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = VynceTheme.colors.surfaceContainerLowest,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            VynceModalHeader(
+                title = "Ubah PIN Keamanan",
+                onClose = onDismiss,
+                closeTag = "change_pin_close_button"
+            )
+            OutlinedTextField(
+                value = currentPin,
+                onValueChange = { next ->
+                    currentPin = next.filter { it.isDigit() }.take(6)
+                    errorText = null
+                },
+                label = { Text("PIN saat ini (6 digit)") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("change_pin_current_input")
+            )
+            OutlinedTextField(
+                value = newPin,
+                onValueChange = { next ->
+                    newPin = next.filter { it.isDigit() }.take(6)
+                    errorText = null
+                },
+                label = { Text("PIN baru (6 digit)") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("change_pin_new_input")
+            )
+            OutlinedTextField(
+                value = confirmPin,
+                onValueChange = { next ->
+                    confirmPin = next.filter { it.isDigit() }.take(6)
+                    errorText = null
+                },
+                label = { Text("Konfirmasi PIN baru") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("change_pin_confirm_input")
+            )
+            errorText?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            VyncePrimaryButton(
+                text = if (isSubmitting) "Memverifikasi..." else "Simpan PIN baru",
+                enabled = !isSubmitting,
+                onClick = {
+                    when {
+                        currentPin.length != 6 -> errorText = "PIN saat ini harus 6 digit."
+                        newPin.length != 6 -> errorText = "PIN baru harus 6 digit."
+                        newPin != confirmPin -> errorText = "Konfirmasi PIN tidak cocok."
+                        else -> {
+                            isSubmitting = true
+                            onChangePin(currentPin, newPin) { ok ->
+                                isSubmitting = false
+                                if (!ok) {
+                                    errorText = "PIN saat ini salah atau PIN baru tidak valid."
+                                }
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .testTag("change_pin_save_button")
             )
         }
     }

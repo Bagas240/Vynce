@@ -450,7 +450,12 @@ internal fun TopUpPotSheet(
     var amountText by remember(pot.id, primaryCurrency) {
         mutableStateOf(if (primaryCurrency == CurrencyCode.IDR) "100.000" else "100")
     }
-    var selectedSourceCardId by remember(pot.id) { mutableStateOf(pot.autoSaveSourceCardId) }
+    var selectedSourceCardId by remember(pot.id) {
+        val defaultSrc = pot.autoSaveSourceCardId.takeIf { id ->
+            cards.none { it.id == id && it.frozen }
+        }.orEmpty()
+        mutableStateOf(defaultSrc)
+    }
     var noteText by remember(pot.id) { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -540,9 +545,13 @@ internal fun TopUpPotSheet(
                         )
                         cards.forEach { card ->
                             SourceWalletChip(
-                                label = card.title,
+                                label = if (card.frozen) "${card.title} (Frozen)" else card.title,
                                 selected = selectedSourceCardId == card.id,
-                                onClick = { selectedSourceCardId = card.id }
+                                onClick = {
+                                    if (!card.frozen) {
+                                        selectedSourceCardId = card.id
+                                    }
+                                }
                             )
                         }
                     }
@@ -564,11 +573,21 @@ internal fun TopUpPotSheet(
             val parsedAmount = remember(amountText, primaryCurrency) {
                 parseMoneyInput(amountText, primaryCurrency)
             }
+            val selectedFrozenCard = remember(selectedSourceCardId, cards) {
+                cards.firstOrNull { it.id == selectedSourceCardId && it.frozen }
+            }
+            if (selectedFrozenCard != null) {
+                Text(
+                    text = "Kartu ${selectedFrozenCard.title} sedang dibekukan (Frozen). Pilih sumber lain.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             VyncePrimaryButton(
-                text = "Tambah dana tabungan",
+                text = if (selectedFrozenCard != null) "Kartu dibekukan (Frozen)" else "Tambah dana tabungan",
                 containerColor = VynceTheme.colors.accent,
                 contentColor = VynceTheme.colors.onAccent,
-                enabled = parsedAmount != null && parsedAmount > 0.0,
+                enabled = selectedFrozenCard == null && parsedAmount != null && parsedAmount > 0.0,
                 onClick = {
                     val amt = parsedAmount ?: return@VyncePrimaryButton
                     onAddFunds(primaryCurrency.toUsdBase(amt), selectedSourceCardId, noteText.trim())
@@ -846,11 +865,22 @@ internal fun PotEditorSheet(
                                     )
                                     cards.forEach { card ->
                                         SourceWalletChip(
-                                            label = card.title,
+                                            label = if (card.frozen) "${card.title} (Frozen)" else card.title,
                                             selected = autoSaveSourceCardId == card.id,
-                                            onClick = { autoSaveSourceCardId = card.id }
+                                            onClick = {
+                                                if (!card.frozen) {
+                                                    autoSaveSourceCardId = card.id
+                                                }
+                                            }
                                         )
                                     }
+                                }
+                                if (cards.any { it.id == autoSaveSourceCardId && it.frozen }) {
+                                    Text(
+                                        text = "Kartu sumber ini sedang dibekukan (Frozen) dan tidak bisa mengeksekusi auto-pay.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
                                 }
                             }
                         }

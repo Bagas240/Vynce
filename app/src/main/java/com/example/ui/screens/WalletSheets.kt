@@ -233,6 +233,35 @@ internal fun SelectedCardDetailsCard(
                 }
             }
 
+            if (card.frozen) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wallet_card_frozen_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = vynceIcon("lock"),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Kartu dibekukan (Frozen) — seluruh transaksi masuk/keluar, transfer, auto-pay, dan langganan diblokir.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -240,6 +269,7 @@ internal fun SelectedCardDetailsCard(
                 val addIncInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = { onOpenQuickAdd(TransactionKind.INCOME, card.id) },
+                    enabled = !card.frozen,
                     interactionSource = addIncInteraction,
                     modifier = Modifier
                         .weight(1f)
@@ -247,15 +277,15 @@ internal fun SelectedCardDetailsCard(
                         .iosPressScale(addIncInteraction, 0.95f)
                         .testTag("wallet_card_add_income"),
                     shape = CircleShape,
-                    color = VynceTheme.colors.accent,
-                    contentColor = VynceTheme.colors.onAccent
+                    color = if (card.frozen) VynceTheme.colors.surfaceContainerHigh else VynceTheme.colors.accent,
+                    contentColor = if (card.frozen) MaterialTheme.colorScheme.onSurfaceVariant else VynceTheme.colors.onAccent
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = vynceIcon("arrow_downward"),
+                            imageVector = vynceIcon(if (card.frozen) "lock" else "arrow_downward"),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -269,6 +299,7 @@ internal fun SelectedCardDetailsCard(
                 val addExpInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = { onOpenQuickAdd(TransactionKind.EXPENSE, card.id) },
+                    enabled = !card.frozen,
                     interactionSource = addExpInteraction,
                     modifier = Modifier
                         .weight(1f)
@@ -276,15 +307,15 @@ internal fun SelectedCardDetailsCard(
                         .iosPressScale(addExpInteraction, 0.95f)
                         .testTag("wallet_card_add_expense"),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = if (card.frozen) VynceTheme.colors.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (card.frozen) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = vynceIcon("arrow_upward"),
+                            imageVector = vynceIcon(if (card.frozen) "lock" else "arrow_upward"),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -327,24 +358,30 @@ internal fun SelectedCardDetailsCard(
                     }
                 }
 
-                if (card.type == WalletItemType.CARD) {
-                    Surface(
-                        onClick = { onToggleFreeze(card.id) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .testTag("wallet_freeze_button"),
-                        shape = CircleShape,
-                        color = VynceTheme.colors.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                Surface(
+                    onClick = { onToggleFreeze(card.id) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .testTag("wallet_freeze_button"),
+                    shape = CircleShape,
+                    color = if (card.frozen) VynceTheme.colors.accent else VynceTheme.colors.surfaceContainerLow,
+                    contentColor = if (card.frozen) VynceTheme.colors.onAccent else MaterialTheme.colorScheme.onSurface,
+                    border = if (card.frozen) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (card.frozen) "Unfreeze card" else "Freeze card",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        Icon(
+                            imageVector = vynceIcon("lock"),
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (card.frozen) "Unfreeze card" else "Freeze card",
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }
@@ -353,25 +390,26 @@ internal fun SelectedCardDetailsCard(
             if (isEmoneyCard) {
                 Surface(
                     onClick = onOpenNfcScan,
+                    enabled = !card.frozen,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
                         .testTag("wallet_emoney_tap_nfc_button"),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = if (card.frozen) VynceTheme.colors.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (card.frozen) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = vynceIcon("contactless"),
+                            imageVector = vynceIcon(if (card.frozen) "lock" else "contactless"),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Tap kartu E-Money via NFC",
+                            text = if (card.frozen) "NFC E-Money dikunci (Frozen)" else "Tap kartu E-Money via NFC",
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -546,12 +584,21 @@ internal fun CardActivitySheet(
                 }
             }
 
+            if (card.frozen) {
+                Text(
+                    text = "Kartu dibekukan (Frozen) — tambah transaksi baru dikunci.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 VyncePrimaryButton(
                     text = "Add income",
+                    enabled = !card.frozen,
                     containerColor = VynceTheme.colors.accent,
                     contentColor = VynceTheme.colors.onAccent,
                     onClick = onAddIncome,
@@ -559,6 +606,7 @@ internal fun CardActivitySheet(
                 )
                 VyncePrimaryButton(
                     text = "Add expense",
+                    enabled = !card.frozen,
                     onClick = onAddExpense,
                     modifier = Modifier.weight(1f)
                 )

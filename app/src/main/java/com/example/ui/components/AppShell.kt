@@ -109,6 +109,7 @@ private val EXPANDED_NAV_ITEMS = listOf(
     NavEntry(PageId.ANALYTICS, "Analytics", "bar_chart"),
     NavEntry(PageId.DEBTS, "Debts", "receipt_long"),
     NavEntry(PageId.SAVINGS, "Savings", "savings"),
+    NavEntry(PageId.SUBSCRIPTIONS, "Langganan", "subscriptions"),
     NavEntry(PageId.SETTINGS, "Settings", "settings")
 )
 
@@ -273,7 +274,9 @@ private fun CompactTopHeader(
     onOpenStreak: () -> Unit,
     onOpenNotifications: () -> Unit
 ) {
-    if (uiState.activePage == PageId.SETTINGS) {
+    if (uiState.activePage == PageId.SETTINGS || uiState.activePage == PageId.SUBSCRIPTIONS) {
+        val headerTitle = if (uiState.activePage == PageId.SUBSCRIPTIONS) "Langganan" else "Settings"
+        val backTag = if (uiState.activePage == PageId.SUBSCRIPTIONS) "subscriptions_back_button" else "settings_back_button"
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -291,7 +294,7 @@ private fun CompactTopHeader(
                         .clip(CircleShape)
                         .background(VynceTheme.colors.surfaceContainerLowest)
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                        .testTag("settings_back_button")
+                        .testTag(backTag)
                 ) {
                     Icon(
                         imageVector = vynceIcon("arrow_back"),
@@ -301,7 +304,7 @@ private fun CompactTopHeader(
                     )
                 }
                 Text(
-                    text = "Settings",
+                    text = headerTitle,
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -395,15 +398,16 @@ fun StreakFlameBadge(
     modifier: Modifier = Modifier
 ) {
     val tier = StreakTier.fromDays(days)
+    val levelMeta = remember(days) { com.example.model.StreakLevelMeta.fromDays(days) }
     val unlitColor = MaterialTheme.colorScheme.onSurfaceVariant
     val flameColor by animateColorAsState(
-        targetValue = if (days <= 0) unlitColor else streakFlameColor(tier),
+        targetValue = if (days <= 0) unlitColor else Color(levelMeta.mainHex),
         animationSpec = spring(stiffness = Spring.StiffnessLow),
         label = "flameColor"
     )
     val interaction = remember { MutableInteractionSource() }
-    val isDarkFlame = days > 0 && tier == StreakTier.OBSIDIAN
-    val isWhiteFlame = days > 0 && tier == StreakTier.NOVA
+    val isDarkFlame = days > 0 && levelMeta.level == 11
+    val isWhiteFlame = days > 0 && levelMeta.level >= 28
 
     Surface(
         onClick = onClick,
@@ -446,6 +450,7 @@ fun StreakFlameBadge(
                     StreakFlameCharacter(
                         days = days,
                         tier = tier,
+                        levelOverride = levelMeta.level,
                         modifier = Modifier.size(21.dp),
                         compact = true,
                         animate = false
@@ -461,7 +466,7 @@ fun StreakFlameBadge(
                 )
             }
             Text(
-                text = "$days hari",
+                text = if (days <= 0) "0 hari" else "Lv${levelMeta.level} · ${days}h",
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontFeatureSettings = "tnum",
                     fontWeight = FontWeight.SemiBold
@@ -506,7 +511,7 @@ private fun FloatingBottomNavBar(
 
     val navBarColor = if (isDark) VynceTheme.colors.surfaceContainerLowest else MaterialTheme.colorScheme.primaryContainer
     val navBarBorder = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color.White.copy(alpha = 0.14f)
-    val activePillColor = if (isDark) Color(0xFFF2F4F7) else VynceTheme.colors.accent
+    val activePillColor = if (isDark) VynceTheme.colors.surfaceContainerHighest else VynceTheme.colors.accent
 
     Surface(
         modifier = modifier
@@ -672,7 +677,7 @@ private fun BottomNavItem(
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val selectedTint = if (isDarkNav) Color(0xFF14161A) else VynceTheme.colors.onAccent
+    val selectedTint = if (isDarkNav) VynceTheme.colors.accent else VynceTheme.colors.onAccent
     val unselectedTint = if (isDarkNav) MaterialTheme.colorScheme.onSurfaceVariant else VynceTheme.colors.heroSubtext
     val contentColor by animateColorAsState(
         targetValue = if (selected) selectedTint else unselectedTint,
@@ -932,8 +937,11 @@ private fun ExpandedUtilityBar(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = if (activePage == PageId.DASHBOARD) "Overview"
-                else activePage.route.replaceFirstChar { it.uppercase() },
+                text = when (activePage) {
+                    PageId.DASHBOARD -> "Overview"
+                    PageId.SUBSCRIPTIONS -> "Langganan"
+                    else -> activePage.route.replaceFirstChar { it.uppercase() }
+                },
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )

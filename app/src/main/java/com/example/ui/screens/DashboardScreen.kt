@@ -38,10 +38,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.PageId
+import com.example.model.SubscriptionCycle
+import com.example.model.SubscriptionItem
+import com.example.model.SubscriptionStatus
 import com.example.model.TransactionItem
 import com.example.model.TransactionKind
 import com.example.model.WalletCard
+import com.example.model.evaluateSubscriptionStatus
 import com.example.ui.VynceUiState
+import com.example.ui.components.SubscriptionBrandLogo
 import com.example.ui.components.VynceHeroCard
 import com.example.ui.components.VynceSurfaceCard
 import com.example.ui.components.iosPressScale
@@ -88,11 +93,17 @@ fun DashboardScreen(
                             onTogglePrivacy = onTogglePrivacy,
                             modifier = Modifier.vynceStaggeredReveal(0)
                         )
+                        SubscriptionsSnapshotSection(
+                            uiState = uiState,
+                            subscriptions = uiState.subscriptions,
+                            onOpenSubscriptions = { onNavigate(PageId.SUBSCRIPTIONS) },
+                            modifier = Modifier.vynceStaggeredReveal(1)
+                        )
                         BalancesSnapshotSection(
                             uiState = uiState,
                             snapshotCards = snapshotCards,
                             onManageWallet = { onNavigate(PageId.WALLET) },
-                            modifier = Modifier.vynceStaggeredReveal(1)
+                            modifier = Modifier.vynceStaggeredReveal(2)
                         )
                     }
                     Column(
@@ -104,7 +115,7 @@ fun DashboardScreen(
                             transactions = recentTransactions,
                             onSeeInsights = { onNavigate(PageId.ANALYTICS) },
                             onSelectTransaction = onSelectTransaction,
-                            modifier = Modifier.vynceStaggeredReveal(2)
+                            modifier = Modifier.vynceStaggeredReveal(3)
                         )
                     }
                 }
@@ -120,11 +131,19 @@ fun DashboardScreen(
                 )
             }
             item {
+                SubscriptionsSnapshotSection(
+                    uiState = uiState,
+                    subscriptions = uiState.subscriptions,
+                    onOpenSubscriptions = { onNavigate(PageId.SUBSCRIPTIONS) },
+                    modifier = Modifier.vynceStaggeredReveal(1)
+                )
+            }
+            item {
                 BalancesSnapshotSection(
                     uiState = uiState,
                     snapshotCards = snapshotCards,
                     onManageWallet = { onNavigate(PageId.WALLET) },
-                    modifier = Modifier.vynceStaggeredReveal(1)
+                    modifier = Modifier.vynceStaggeredReveal(2)
                 )
             }
             item {
@@ -133,7 +152,7 @@ fun DashboardScreen(
                     transactions = recentTransactions,
                     onSeeInsights = { onNavigate(PageId.ANALYTICS) },
                     onSelectTransaction = onSelectTransaction,
-                    modifier = Modifier.vynceStaggeredReveal(2)
+                    modifier = Modifier.vynceStaggeredReveal(3)
                 )
             }
         }
@@ -357,6 +376,117 @@ private fun DashboardHeroCard(
 }
 
 @Composable
+private fun SubscriptionsSnapshotSection(
+    uiState: VynceUiState,
+    subscriptions: List<SubscriptionItem>,
+    onOpenSubscriptions: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeSubs = remember(subscriptions) { subscriptions.filter { it.active } }
+    val monthlyCost = remember(activeSubs) {
+        activeSubs.sumOf { sub ->
+            when (sub.cycle) {
+                SubscriptionCycle.WEEKLY -> sub.amount * 4.33
+                SubscriptionCycle.MONTHLY -> sub.amount
+                SubscriptionCycle.YEARLY -> sub.amount / 12.0
+            }
+        }
+    }
+    val urgentCount = remember(activeSubs) {
+        activeSubs.count { sub ->
+            val st = evaluateSubscriptionStatus(sub).status
+            st == SubscriptionStatus.OVERDUE ||
+                st == SubscriptionStatus.DUE_TODAY ||
+                st == SubscriptionStatus.DUE_SOON
+        }
+    }
+
+    VynceSurfaceCard(
+        containerColor = VynceTheme.colors.surfaceContainerLowest,
+        cornerRadius = 20,
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenSubscriptions)
+            .testTag("dashboard_subscriptions_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (subscriptions.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(VynceTheme.colors.surfaceContainerLow),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = vynceIcon("subscriptions"),
+                            contentDescription = "Langganan",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                        subscriptions.take(3).forEach { sub ->
+                            SubscriptionBrandLogo(
+                                brand = sub.resolvedBrand,
+                                size = 34.dp,
+                                onBrandCard = false
+                            )
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Langganan",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = when {
+                            subscriptions.isEmpty() -> "Catat Spotify, YouTube, Apple Music & expired"
+                            urgentCount > 0 -> "$urgentCount jatuh tempo / telat · ${uiState.formatMoney(monthlyCost)}/bln"
+                            else -> "${activeSubs.size} aktif · ${uiState.formatMoney(monthlyCost)}/bln"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (urgentCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (subscriptions.isEmpty()) "Atur" else "Kartu",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Icon(
+                    imageVector = vynceIcon("chevron_right"),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun BalancesSnapshotSection(
     uiState: VynceUiState,
     snapshotCards: List<WalletCard>,
@@ -465,8 +595,8 @@ private fun BalanceSnapshotCard(
     } else {
         uiState.formatMoney(card.balance)
     }
-    val badgeLabel = card.change.ifBlank { card.category }
-    val isPositiveChange = card.change.startsWith("+")
+    val badgeLabel = if (card.frozen) "Frozen" else card.change.ifBlank { card.category }
+    val isPositiveChange = !card.frozen && card.change.startsWith("+")
     val subtitle = if (card.number.isNotBlank()) "${card.title} · ${card.number}" else card.title
     val interaction = remember { MutableInteractionSource() }
 
@@ -500,9 +630,9 @@ private fun BalanceSnapshotCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = vynceIcon(card.icon),
+                        imageVector = vynceIcon(if (card.frozen) "lock" else card.icon),
                         contentDescription = card.title,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (card.frozen) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -512,8 +642,11 @@ private fun BalanceSnapshotCard(
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFeatureSettings = "tnum"
                     ),
-                    color = if (isPositiveChange) VynceTheme.colors.success
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = when {
+                        card.frozen -> MaterialTheme.colorScheme.error
+                        isPositiveChange -> VynceTheme.colors.success
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

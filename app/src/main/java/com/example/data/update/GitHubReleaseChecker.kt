@@ -86,7 +86,7 @@ object GitHubReleaseChecker {
         etagResponseCache.clear()
     }
 
-    const val CHECK_INTERVAL_MS: Long = 5L * 60L * 1000L // 5 minutes between background foreground checks
+    const val CHECK_INTERVAL_MS: Long = 6L * 60L * 60L * 1000L // 6 hours between background foreground checks
 
     fun cleanRepoSlug(raw: String): String {
         val trimmed = raw.trim()

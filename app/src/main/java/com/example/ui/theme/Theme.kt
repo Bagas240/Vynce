@@ -124,11 +124,11 @@ private val LightExtendedColors = VynceExtendedColors(
 private val DarkExtendedColors = VynceExtendedColors(
     accent = AccentBlueDark,
     onAccent = OnAccentBlueDark,
-    heroContainer = DarkPrimaryContainer,
-    onHeroContainer = DarkOnPrimaryContainer,
-    heroSubtext = Color(0xFFB7C5D6),
+    heroContainer = Color(0xFF0E396B),
+    onHeroContainer = Color(0xFFF2F7FF),
+    heroSubtext = Color(0xFFBBD7F8),
     success = SuccessDark,
-    onSuccess = OnSuccess,
+    onSuccess = Color(0xFF062814),
     cardForest = DarkCardForest,
     onCardForest = DarkOnCardForest,
     cardMint = DarkCardMint,
@@ -167,7 +167,7 @@ private val LightBackgroundBrush = Brush.verticalGradient(
 )
 
 private val DarkBackgroundBrush = Brush.verticalGradient(
-    colors = listOf(Color(0xFF172233), DarkBackground, DarkBackgroundGradientBottom)
+    colors = listOf(DarkBackground, DarkBackground)
 )
 
 object VynceTheme {

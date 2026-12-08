@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.ShoppingBag
+import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TableView
@@ -87,6 +89,7 @@ fun vynceIcon(name: String, filled: Boolean = false): ImageVector {
         "bar_chart" -> Icons.Outlined.BarChart
         "receipt_long" -> if (filled) Icons.AutoMirrored.Filled.ReceiptLong else Icons.AutoMirrored.Outlined.ReceiptLong
         "savings" -> if (filled) Icons.Filled.Savings else Icons.Outlined.Savings
+        "subscriptions" -> if (filled) Icons.Filled.Subscriptions else Icons.Outlined.Subscriptions
         "settings" -> if (filled) Icons.Filled.Settings else Icons.Outlined.Settings
         "notifications" -> Icons.Outlined.Notifications
         "notifications_active" -> Icons.Outlined.NotificationsActive
