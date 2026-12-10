@@ -516,7 +516,7 @@ class VynceRepository(
 
             val settings = dao.getSettingsOnce()?.toDomain() ?: VynceDefaults.initialSettings
             val delta = if (kind == TransactionKind.INCOME) cleanAmount else -cleanAmount
-            val nextBalance = max(0.0, round2(targetCardEntity.balance + delta))
+            val nextBalance = round2(targetCardEntity.balance + delta)
             dao.upsertCard(targetCardEntity.copy(balance = nextBalance))
             dao.upsertTransaction(newTx.toEntity(createdAt = now))
 
@@ -582,7 +582,7 @@ class VynceRepository(
                 createdAtMillis = now
             )
 
-            val nextFrom = max(0.0, round2(fromCardEntity.balance - cleanAmount))
+            val nextFrom = round2(fromCardEntity.balance - cleanAmount)
             val nextTo = round2(toCardEntity.balance + cleanAmount)
             dao.upsertCard(fromCardEntity.copy(balance = nextFrom))
             dao.upsertCard(toCardEntity.copy(balance = nextTo))
@@ -742,7 +742,7 @@ class VynceRepository(
         customColorHex: String = ""
     ): WalletCard {
         val now = System.currentTimeMillis()
-        val safeBalance = if (balance.isFinite()) max(0.0, round2(balance)) else 0.0
+        val safeBalance = if (balance.isFinite()) round2(balance) else 0.0
         val newCard = WalletCard(
             id = uniqueId("c", now),
             type = type,
@@ -792,7 +792,7 @@ class VynceRepository(
         customImagePath: String,
         customColorHex: String
     ): String? {
-        val safeBalance = if (balance.isFinite()) max(0.0, round2(balance)) else 0.0
+        val safeBalance = if (balance.isFinite()) round2(balance) else 0.0
         return database.withTransaction {
             val cards = dao.getCardsOnce()
             val entity = cards.firstOrNull { it.id == cardId } ?: return@withTransaction null
@@ -1428,7 +1428,7 @@ class VynceRepository(
                         return@withTransaction Pair(WalletActionOutcome.BlockedFrozen(cardDomain.title), null)
                     }
                     if (cleanAmount > 0.0) {
-                        val nextBal = max(0.0, round2(cardEntity.balance - cleanAmount))
+                        val nextBal = round2(cardEntity.balance - cleanAmount)
                         dao.upsertCard(cardEntity.copy(balance = nextBal))
                         val tx = TransactionItem(
                             id = uniqueId("t_sub", now),
@@ -1627,7 +1627,7 @@ class VynceRepository(
                 card.copy(
                     category = if (card.category.equals("E-Money NFC", ignoreCase = true)) "E-Money" else card.category,
                     title = if (card.title.equals("E-Money NFC", ignoreCase = true)) "E-Money" else card.title,
-                    balance = if (card.balance.isFinite()) max(0.0, round2(card.balance)) else 0.0
+                    balance = if (card.balance.isFinite()) round2(card.balance) else 0.0
                 )
             }
             val normalizedSettings = parsed.settings.copy(
@@ -1897,21 +1897,21 @@ class VynceRepository(
             when (tx.kind) {
                 TransactionKind.INCOME -> {
                     map[tx.cardId]?.let { bal ->
-                        map[tx.cardId] = max(0.0, round(1_000_000.0 * (bal - tx.amount)) / 1_000_000.0)
+                        map[tx.cardId] = round(1_000_000.0 * (bal - tx.amount)) / 1_000_000.0
                     }
                 }
                 TransactionKind.EXPENSE -> {
                     map[tx.cardId]?.let { bal ->
-                        map[tx.cardId] = max(0.0, round(1_000_000.0 * (bal + tx.amount)) / 1_000_000.0)
+                        map[tx.cardId] = round(1_000_000.0 * (bal + tx.amount)) / 1_000_000.0
                     }
                 }
                 TransactionKind.TRANSFER -> {
                     map[tx.cardId]?.let { bal ->
-                        map[tx.cardId] = max(0.0, round(1_000_000.0 * (bal + tx.amount)) / 1_000_000.0)
+                        map[tx.cardId] = round(1_000_000.0 * (bal + tx.amount)) / 1_000_000.0
                     }
                     tx.toCardId?.let { destId ->
                         map[destId]?.let { bal ->
-                            map[destId] = max(0.0, round(1_000_000.0 * (bal - tx.amount)) / 1_000_000.0)
+                            map[destId] = round(1_000_000.0 * (bal - tx.amount)) / 1_000_000.0
                         }
                     }
                 }
@@ -1928,21 +1928,21 @@ class VynceRepository(
             when (newTx.kind) {
                 TransactionKind.INCOME -> {
                     reverted[newTx.cardId]?.let { bal ->
-                        reverted[newTx.cardId] = max(0.0, round(1_000_000.0 * (bal + newTx.amount)) / 1_000_000.0)
+                        reverted[newTx.cardId] = round(1_000_000.0 * (bal + newTx.amount)) / 1_000_000.0
                     }
                 }
                 TransactionKind.EXPENSE -> {
                     reverted[newTx.cardId]?.let { bal ->
-                        reverted[newTx.cardId] = max(0.0, round(1_000_000.0 * (bal - newTx.amount)) / 1_000_000.0)
+                        reverted[newTx.cardId] = round(1_000_000.0 * (bal - newTx.amount)) / 1_000_000.0
                     }
                 }
                 TransactionKind.TRANSFER -> {
                     reverted[newTx.cardId]?.let { bal ->
-                        reverted[newTx.cardId] = max(0.0, round(1_000_000.0 * (bal - newTx.amount)) / 1_000_000.0)
+                        reverted[newTx.cardId] = round(1_000_000.0 * (bal - newTx.amount)) / 1_000_000.0
                     }
                     newTx.toCardId?.let { destId ->
                         reverted[destId]?.let { bal ->
-                            reverted[destId] = max(0.0, round(1_000_000.0 * (bal + newTx.amount)) / 1_000_000.0)
+                            reverted[destId] = round(1_000_000.0 * (bal + newTx.amount)) / 1_000_000.0
                         }
                     }
                 }

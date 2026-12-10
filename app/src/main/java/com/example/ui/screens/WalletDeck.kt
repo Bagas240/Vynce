@@ -4,15 +4,24 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -24,6 +33,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,10 +44,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,7 +71,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -73,6 +91,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.data.BankCardPreset
 import com.example.data.CardArtworkStore
 import com.example.data.rememberCardArtwork
 import com.example.model.CardColorKey
@@ -91,8 +110,12 @@ import com.example.ui.theme.resolveContainerAndContentColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 internal enum class WalletFilter(val id: String, val label: String) {
     ALL("all", "All"),
@@ -150,7 +173,8 @@ internal fun AppleWalletDeck(
     onEditCard: (WalletCard) -> Unit,
     onUpdateCardArtwork: (String, String) -> Unit,
     onShowToast: (String) -> Unit,
-    onRequestAddCard: () -> Unit
+    onRequestAddCard: () -> Unit,
+    onDraggingStateChanged: (Boolean) -> Unit = {}
 ) {
     if (visibleCards.isEmpty()) {
         VynceSurfaceCard(
@@ -211,6 +235,7 @@ internal fun AppleWalletDeck(
     val frontCardId = visibleCards.first().id
     var isFrontFlipped by remember(frontCardId) { mutableStateOf(false) }
     var draggingCardId by remember { mutableStateOf<String?>(null) }
+    var dragAnchorYPx by remember { mutableFloatStateOf(0f) }
     var draggingOffsetY by remember { mutableFloatStateOf(0f) }
 
     val horizontalSwipeOffset = remember { Animatable(0f) }
@@ -221,6 +246,13 @@ internal fun AppleWalletDeck(
     var exitingCardId by remember { mutableStateOf<String?>(null) }
     var activeExitJob by remember { mutableStateOf<Job?>(null) }
     val exitAnimX = remember { Animatable(0f) }
+
+    LaunchedEffect(draggingCardId) {
+        onDraggingStateChanged(draggingCardId != null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onDraggingStateChanged(false) }
+    }
 
     LaunchedEffect(frontCardId) {
         if (!isSwipingHorizontal) {
@@ -233,6 +265,7 @@ internal fun AppleWalletDeck(
         activeExitJob?.cancel()
         activeExitJob = null
         draggingCardId = null
+        dragAnchorYPx = 0f
         draggingOffsetY = 0f
         exitingCardId = null
         isSwipingHorizontal = false
@@ -269,6 +302,7 @@ internal fun AppleWalletDeck(
                         onDragEnd = { verticalPullDelta = 0f },
                         onDragCancel = { verticalPullDelta = 0f }
                     ) { _, dragAmount ->
+                        if (draggingCardId != null) return@detectVerticalDragGestures
                         verticalPullDelta += dragAmount
                         val thresholdPx = with(density) { 46.dp.toPx() }
                         if (!isFanned && verticalPullDelta > thresholdPx) {
@@ -331,26 +365,73 @@ internal fun AppleWalletDeck(
                     }
 
                     val targetScale = when {
-                        isDraggingThis -> 1.03f
+                        isDraggingThis -> 1.035f
                         isFanned -> 1f
                         else -> (1f - min(idx, maxPeekDepth) * 0.036f).coerceAtLeast(0.86f)
                     }
 
                     val targetAlpha = when {
-                        card.frozen -> 0.82f
+                        card.frozen -> 0.88f
                         isFanned || isFront -> 1f
                         idx > maxPeekDepth -> 0f
                         else -> (1f - idx * 0.06f).coerceAtLeast(0.78f)
                     }
 
-                    val animatedYPx = animateFloatAsState(
-                        targetValue = targetYPx,
+                    val yAnim = remember(card.id) { Animatable(targetYPx) }
+                    LaunchedEffect(targetYPx, isDraggingThis) {
+                        if (!isDraggingThis) {
+                            yAnim.animateTo(
+                                targetValue = targetYPx,
+                                animationSpec = spring(
+                                    dampingRatio = 0.78f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                    }
+
+                    // Freeze / Frost transition animations (zero idle loop overhead)
+                    val freezeProgress by animateFloatAsState(
+                        targetValue = if (card.frozen) 1f else 0f,
                         animationSpec = spring(
-                            dampingRatio = 0.78f,
+                            dampingRatio = 0.84f,
                             stiffness = Spring.StiffnessMediumLow
                         ),
-                        label = "cardY_${card.id}"
+                        label = "cardFreezeProgress_${card.id}"
                     )
+                    val freezeGlintAnim = remember(card.id) { Animatable(0f) }
+                    val freezeChillScale = remember(card.id) { Animatable(1f) }
+                    var prevFrozen by remember(card.id) { mutableStateOf(card.frozen) }
+                    LaunchedEffect(card.frozen) {
+                        if (card.frozen && !prevFrozen) {
+                            launch {
+                                freezeChillScale.snapTo(0.965f)
+                                freezeChillScale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.56f,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                            launch {
+                                freezeGlintAnim.snapTo(0f)
+                                freezeGlintAnim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+                                )
+                                freezeGlintAnim.snapTo(0f)
+                            }
+                        } else if (!card.frozen && prevFrozen) {
+                            freezeGlintAnim.snapTo(0f)
+                            freezeChillScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                            )
+                        }
+                        prevFrozen = card.frozen
+                    }
+
                     val animatedScale = animateFloatAsState(
                         targetValue = targetScale,
                         animationSpec = spring(
@@ -376,6 +457,9 @@ internal fun AppleWalletDeck(
                         derivedStateOf { flipAngle.value > 90f }
                     }
 
+                    val latestIsFront by rememberUpdatedState(isFront)
+                    val latestIdx by rememberUpdatedState(idx)
+
                     val zOrder = when {
                         isDraggingThis -> 200f
                         isExitingBehind -> 15f
@@ -394,7 +478,6 @@ internal fun AppleWalletDeck(
                                 isFront -> activeDragX
                                 else -> -activeDragX * (0.05f * idx.coerceAtMost(3))
                             }
-                            val dragY = if (isDraggingThis) draggingOffsetY else 0f
                             val dropOffsetPx = (1f - entranceProgress.value) * -dropDistancePx
                             val swipeTilt = when {
                                 isExitingBehind -> (exitAnimX.value / 36f).coerceIn(-9f, 9f)
@@ -402,9 +485,9 @@ internal fun AppleWalletDeck(
                                 else -> (-activeDragX / 90f).coerceIn(-3f, 3f)
                             }
                             val entranceScale = 0.90f + 0.10f * entranceProgress.value
-                            val s = animatedScale.value * entranceScale
+                            val s = animatedScale.value * entranceScale * freezeChillScale.value
                             translationX = swipeX
-                            translationY = animatedYPx.value + dragY + dropOffsetPx
+                            translationY = yAnim.value + dropOffsetPx
                             scaleX = s
                             scaleY = s
                             alpha = animatedAlpha.value * entranceProgress.value.coerceIn(0f, 1f)
@@ -412,113 +495,7 @@ internal fun AppleWalletDeck(
                             rotationY = flipAngle.value
                             cameraDistance = 14f * density.density
                         }
-                        .pointerInput(card.id, isFront) {
-                            detectTapGestures(
-                                onTap = if (!isFront) {
-                                    {
-                                        latestOnBringToFront(card.id)
-                                        if (latestIsFanned) latestOnSetFanned(false)
-                                    }
-                                } else null,
-                                onDoubleTap = if (isFront) {
-                                    {
-                                        isFrontFlipped = !isFrontFlipped
-                                    }
-                                } else null
-                            )
-                        }
-                        .then(
-                            if (isFront && visibleCards.size > 1) {
-                                Modifier.pointerInput(card.id, swipeThresholdPx) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        var overSlop = 0f
-                                        val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-                                            change.consume()
-                                            overSlop = over
-                                        }
-                                        if (dragStart != null) {
-                                            val velocityTracker = VelocityTracker()
-                                            velocityTracker.addPosition(dragStart.uptimeMillis, dragStart.position)
-                                            var didShuffle = false
-                                            var lastSwipeX = horizontalSwipeOffset.value + overSlop
-                                            dragSwipeX = lastSwipeX
-                                            isSwipingHorizontal = true
-                                            try {
-                                                val completed = horizontalDrag(dragStart.id) { change ->
-                                                    val deltaX = change.positionChange().x
-                                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                                    if (deltaX != 0f) {
-                                                        change.consume()
-                                                        lastSwipeX += deltaX
-                                                        dragSwipeX = lastSwipeX
-                                                    }
-                                                }
-                                                val velocityX = velocityTracker.calculateVelocity().x
-                                                val finalX = lastSwipeX
-                                                val enoughDistance = abs(finalX) > swipeThresholdPx
-                                                val enoughFlick = abs(velocityX) > 650f && abs(finalX) > swipeThresholdPx * 0.35f
-                                                if (completed && (enoughDistance || enoughFlick)) {
-                                                    didShuffle = true
-                                                    val movedCardId = card.id
-                                                    isSwipingHorizontal = false
-                                                    dragSwipeX = 0f
-                                                    isFrontFlipped = false
-                                                    activeExitJob?.cancel()
-                                                    activeExitJob = scope.launch {
-                                                        exitingCardId = movedCardId
-                                                        exitAnimX.snapTo(finalX)
-                                                        horizontalSwipeOffset.snapTo(0f)
-                                                        latestOnShuffleFrontToBack(movedCardId)
-                                                        try {
-                                                            val sign = if (finalX != 0f) {
-                                                                if (finalX > 0f) 1f else -1f
-                                                            } else if (velocityX >= 0f) 1f else -1f
-                                                            val peakClearance = (deckWidthPx * 0.46f).coerceAtLeast(195f)
-                                                            if (abs(finalX) < peakClearance) {
-                                                                exitAnimX.animateTo(
-                                                                    targetValue = sign * peakClearance,
-                                                                    animationSpec = tween(durationMillis = 75)
-                                                                )
-                                                            }
-                                                            exitAnimX.animateTo(
-                                                                targetValue = 0f,
-                                                                animationSpec = spring(
-                                                                    dampingRatio = 0.85f,
-                                                                    stiffness = Spring.StiffnessMedium
-                                                                )
-                                                            )
-                                                        } finally {
-                                                            if (exitingCardId == movedCardId) {
-                                                                exitingCardId = null
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            } finally {
-                                                if (!didShuffle) {
-                                                    val snapBackFrom = dragSwipeX
-                                                    isSwipingHorizontal = false
-                                                    dragSwipeX = 0f
-                                                    scope.launch {
-                                                        horizontalSwipeOffset.snapTo(snapBackFrom)
-                                                        horizontalSwipeOffset.animateTo(
-                                                            0f,
-                                                            spring(
-                                                                dampingRatio = 0.78f,
-                                                                stiffness = Spring.StiffnessMedium
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Modifier
-                            }
-                        )
+                        // Hold & drag modifier placed FIRST with constant key card.id so swapping across slot 0 never cancels drag
                         .pointerInput(card.id) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
@@ -526,37 +503,148 @@ internal fun AppleWalletDeck(
                                     if (latestHapticEnabled) {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
+                                    isFrontFlipped = false
                                     draggingCardId = card.id
+                                    dragAnchorYPx = yAnim.value
                                     draggingOffsetY = 0f
                                 },
                                 onDragEnd = {
-                                    val finalPull = draggingOffsetY
-                                    val pullToFrontPx = with(density) { (if (latestIsFanned) 86.dp else 44.dp).toPx() }
-                                    val currentIdx = latestVisibleCards.indexOfFirst { it.id == card.id }
-                                    if (currentIdx > 0 && finalPull > pullToFrontPx) {
-                                        latestOnBringToFront(card.id)
-                                    }
                                     draggingCardId = null
+                                    dragAnchorYPx = 0f
                                     draggingOffsetY = 0f
                                 },
                                 onDragCancel = {
                                     draggingCardId = null
+                                    dragAnchorYPx = 0f
                                     draggingOffsetY = 0f
                                 }
                             ) { change, dragAmount ->
                                 val cardsList = latestVisibleCards
-                                if (cardsList.size <= 1) return@detectDragGesturesAfterLongPress
+                                if (cardsList.size <= 1 || draggingCardId != card.id) return@detectDragGesturesAfterLongPress
                                 change.consume()
                                 draggingOffsetY += dragAmount.y
-                                val stepPx = with(density) { (if (latestIsFanned) 58.dp else 28.dp).toPx() }
-                                val currentVisibleIndex = cardsList.indexOfFirst { it.id == card.id }
-                                if (currentVisibleIndex >= 0) {
-                                    if (draggingOffsetY < -stepPx && currentVisibleIndex < cardsList.lastIndex) {
-                                        latestOnSwapPositions(currentVisibleIndex, currentVisibleIndex + 1)
-                                        draggingOffsetY += stepPx
-                                    } else if (draggingOffsetY > stepPx && currentVisibleIndex > 0) {
-                                        latestOnSwapPositions(currentVisibleIndex, currentVisibleIndex - 1)
-                                        draggingOffsetY -= stepPx
+                                val stepPx = if (latestIsFanned) fannedStepPx else peekStepPx
+                                val maxSlotFromTop = if (latestIsFanned) {
+                                    cardsList.lastIndex
+                                } else {
+                                    min(cardsList.lastIndex, maxPeekDepth)
+                                }
+                                val maxVisualY = maxSlotFromTop * stepPx
+                                val currentVisualY = (dragAnchorYPx + draggingOffsetY)
+                                    .coerceIn(-stepPx * 0.45f, maxVisualY + stepPx * 0.45f)
+                                scope.launch { yAnim.snapTo(currentVisualY) }
+
+                                val targetSlotFromTop = (currentVisualY / stepPx).roundToInt().coerceIn(0, maxSlotFromTop)
+                                val targetIdx = (maxSlotFromTop - targetSlotFromTop).coerceIn(0, cardsList.lastIndex)
+                                val currentIdx = cardsList.indexOfFirst { it.id == card.id }.takeIf { it >= 0 } ?: latestIdx
+                                if (currentIdx != targetIdx) {
+                                    latestOnSwapPositions(currentIdx, targetIdx)
+                                }
+                            }
+                        }
+                        // Tap / double-tap with constant key card.id
+                        .pointerInput(card.id) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (!latestIsFront) {
+                                        latestOnBringToFront(card.id)
+                                        if (latestIsFanned) latestOnSetFanned(false)
+                                    }
+                                },
+                                onDoubleTap = {
+                                    if (latestIsFront && draggingCardId == null) {
+                                        isFrontFlipped = !isFrontFlipped
+                                    }
+                                }
+                            )
+                        }
+                        // Horizontal swipe ALWAYS attached with constant key so index changes never disrupt pointer pipeline
+                        .pointerInput(card.id, swipeThresholdPx) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (!latestIsFront || latestVisibleCards.size <= 1 || draggingCardId != null) {
+                                    return@awaitEachGesture
+                                }
+                                var overSlop = 0f
+                                val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                                    if (draggingCardId != null) return@awaitHorizontalTouchSlopOrCancellation
+                                    change.consume()
+                                    overSlop = over
+                                }
+                                if (dragStart != null && latestIsFront && draggingCardId == null) {
+                                    val velocityTracker = VelocityTracker()
+                                    velocityTracker.addPosition(dragStart.uptimeMillis, dragStart.position)
+                                    var didShuffle = false
+                                    var lastSwipeX = horizontalSwipeOffset.value + overSlop
+                                    dragSwipeX = lastSwipeX
+                                    isSwipingHorizontal = true
+                                    try {
+                                        val completed = horizontalDrag(dragStart.id) { change ->
+                                            val deltaX = change.positionChange().x
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                            if (deltaX != 0f) {
+                                                change.consume()
+                                                lastSwipeX += deltaX
+                                                dragSwipeX = lastSwipeX
+                                            }
+                                        }
+                                        val velocityX = velocityTracker.calculateVelocity().x
+                                        val finalX = lastSwipeX
+                                        val enoughDistance = abs(finalX) > swipeThresholdPx
+                                        val enoughFlick = abs(velocityX) > 650f && abs(finalX) > swipeThresholdPx * 0.35f
+                                        if (completed && (enoughDistance || enoughFlick)) {
+                                            didShuffle = true
+                                            val movedCardId = card.id
+                                            isSwipingHorizontal = false
+                                            dragSwipeX = 0f
+                                            isFrontFlipped = false
+                                            activeExitJob?.cancel()
+                                            activeExitJob = scope.launch {
+                                                exitingCardId = movedCardId
+                                                exitAnimX.snapTo(finalX)
+                                                horizontalSwipeOffset.snapTo(0f)
+                                                latestOnShuffleFrontToBack(movedCardId)
+                                                try {
+                                                    val sign = if (finalX != 0f) {
+                                                        if (finalX > 0f) 1f else -1f
+                                                    } else if (velocityX >= 0f) 1f else -1f
+                                                    val peakClearance = (deckWidthPx * 0.46f).coerceAtLeast(195f)
+                                                    if (abs(finalX) < peakClearance) {
+                                                        exitAnimX.animateTo(
+                                                            targetValue = sign * peakClearance,
+                                                            animationSpec = tween(durationMillis = 75)
+                                                        )
+                                                    }
+                                                    exitAnimX.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(
+                                                            dampingRatio = 0.85f,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        )
+                                                    )
+                                                } finally {
+                                                    if (exitingCardId == movedCardId) {
+                                                        exitingCardId = null
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        if (!didShuffle) {
+                                            val snapBackFrom = dragSwipeX
+                                            isSwipingHorizontal = false
+                                            dragSwipeX = 0f
+                                            scope.launch {
+                                                horizontalSwipeOffset.snapTo(snapBackFrom)
+                                                horizontalSwipeOffset.animateTo(
+                                                    0f,
+                                                    spring(
+                                                        dampingRatio = 0.78f,
+                                                        stiffness = Spring.StiffnessMedium
+                                                    )
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -590,12 +678,20 @@ internal fun AppleWalletDeck(
                         shape = RoundedCornerShape(24.dp),
                         color = Color.Transparent,
                         contentColor = frontFgColor,
-                        shadowElevation = if (isDraggingThis) 14.dp else if (isFront) 8.dp else 2.dp,
+                        shadowElevation = if (isDraggingThis) 16.dp else if (isFront) 8.dp else 2.dp,
                         border = BorderStroke(
-                            1.dp,
-                            if (card.frozen) Color(0xFF93C5FD).copy(alpha = 0.55f)
-                            else if (isDark) Color.White.copy(alpha = 0.14f)
-                            else Color.White.copy(alpha = 0.28f)
+                            if (freezeProgress > 0.1f) 1.5.dp else 1.dp,
+                            if (freezeProgress > 0.05f) {
+                                lerp(
+                                    if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.28f),
+                                    Color(0xFF93C5FD).copy(alpha = 0.85f),
+                                    freezeProgress
+                                )
+                            } else if (isDark) {
+                                Color.White.copy(alpha = 0.14f)
+                            } else {
+                                Color.White.copy(alpha = 0.28f)
+                            }
                         )
                     ) {
                         Box(
@@ -622,6 +718,13 @@ internal fun AppleWalletDeck(
                                         bitmap = customArtwork,
                                         contentDescription = "${card.title} card design",
                                         contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                if (freezeProgress > 0.01f) {
+                                    CardFreezeOverlay(
+                                        freezeProgress = freezeProgress,
+                                        glintProgress = freezeGlintAnim.value,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -666,16 +769,20 @@ internal fun AppleWalletDeck(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
-                                            if (card.frozen) {
+                                            AnimatedVisibility(
+                                                visible = card.frozen,
+                                                enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.7f, animationSpec = spring(dampingRatio = 0.62f)),
+                                                exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.75f)
+                                            ) {
                                                 Surface(
                                                     shape = CircleShape,
-                                                    color = Color(0xFF0F172A).copy(alpha = 0.72f),
-                                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.35f))
+                                                    color = Color(0xFF0B1E38).copy(alpha = 0.80f),
+                                                    border = BorderStroke(0.75.dp, Color(0xFFBAE6FD).copy(alpha = 0.65f))
                                                 ) {
                                                     Text(
                                                         text = "FROZEN",
                                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = Color.White,
+                                                        color = Color(0xFFE0F2FE),
                                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                     )
                                                 }
@@ -816,6 +923,11 @@ private fun WalletCardBackFace(
     val scope = rememberCoroutineScope()
     var isProcessingPhoto by remember(card.id) { mutableStateOf(false) }
     var pendingCropBitmap by remember(card.id) { mutableStateOf<Bitmap?>(null) }
+    var artworkSourcePickerOpen by remember(card.id) { mutableStateOf(false) }
+    var urlInputDialogOpen by remember(card.id) { mutableStateOf(false) }
+    var imageUrlInput by remember(card.id) { mutableStateOf("") }
+    var loadingPresetId by remember(card.id) { mutableStateOf<String?>(null) }
+
     DisposableEffect(card.id) {
         onDispose {
             val leftover = pendingCropBitmap
@@ -844,6 +956,175 @@ private fun WalletCardBackFace(
                 }
             }
         }
+    }
+
+    if (artworkSourcePickerOpen) {
+        AlertDialog(
+            onDismissRequest = { if (loadingPresetId == null && !isProcessingPhoto) artworkSourcePickerOpen = false },
+            containerColor = VynceTheme.colors.surfaceContainerLowest,
+            title = {
+                Text(
+                    text = "Desain Kartu Bank & Foto",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Ambil desain kartu bank dari internet:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BankCardPreset.entries.forEach { preset ->
+                            val loadingThis = loadingPresetId == preset.id
+                            Surface(
+                                onClick = {
+                                    if (loadingPresetId == null && !isProcessingPhoto) {
+                                        scope.launch {
+                                            loadingPresetId = preset.id
+                                            val result = CardArtworkStore.fetchOrRenderBankCardPreset(context, preset)
+                                            loadingPresetId = null
+                                            if (result != null) {
+                                                artworkSourcePickerOpen = false
+                                                onUpdateCardArtwork(card.id, result.path)
+                                                onShowToast(
+                                                    if (result.fromInternet) "Kartu ${preset.displayName} diambil dari internet."
+                                                    else "Desain kartu ${preset.displayName} diterapkan (offline)."
+                                                )
+                                            } else {
+                                                onShowToast("Gagal memuat kartu ${preset.displayName}.")
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(preset.bgStartHex),
+                                contentColor = Color.White,
+                                modifier = Modifier.testTag("back_bank_preset_${preset.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (loadingThis) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(13.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White
+                                        )
+                                    }
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                artworkSourcePickerOpen = false
+                                cardPhotoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                            color = VynceTheme.colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Galeri", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                artworkSourcePickerOpen = false
+                                urlInputDialogOpen = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                            color = VynceTheme.colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("URL Internet", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { if (loadingPresetId == null) artworkSourcePickerOpen = false }
+                ) {
+                    Text("Tutup")
+                }
+            }
+        )
+    }
+
+    if (urlInputDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { if (!isProcessingPhoto) urlInputDialogOpen = false },
+            containerColor = VynceTheme.colors.surfaceContainerLowest,
+            title = { Text("Ambil foto kartu dari URL", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                OutlinedTextField(
+                    value = imageUrlInput,
+                    onValueChange = { imageUrlInput = it },
+                    label = { Text("URL gambar (https://...)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isProcessingPhoto && CardArtworkStore.isSafeHttpsImageUrl(imageUrlInput),
+                    onClick = {
+                        val url = imageUrlInput.trim()
+                        scope.launch {
+                            isProcessingPhoto = true
+                            val decoded = CardArtworkStore.decodePreviewFromUrl(context, url)
+                            isProcessingPhoto = false
+                            if (decoded != null) {
+                                urlInputDialogOpen = false
+                                val prev = pendingCropBitmap
+                                pendingCropBitmap = decoded
+                                if (prev != null && prev !== decoded && !prev.isRecycled) {
+                                    prev.recycle()
+                                }
+                            } else {
+                                onShowToast("Gagal mengunduh gambar dari URL. Pastikan link HTTPS valid & terhubung internet.")
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isProcessingPhoto) "Mengunduh..." else "Ambil")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { if (!isProcessingPhoto) urlInputDialogOpen = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 
     CardPhotoCropModal(
@@ -949,9 +1230,7 @@ private fun WalletCardBackFace(
                 Surface(
                     onClick = {
                         if (!isProcessingPhoto) {
-                            cardPhotoLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            artworkSourcePickerOpen = true
                         }
                     },
                     modifier = Modifier
@@ -1188,5 +1467,112 @@ private fun AllocationLegendItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun CardFreezeOverlay(
+    freezeProgress: Float,
+    glintProgress: Float,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val p = freezeProgress.coerceIn(0f, 1f)
+        if (p <= 0.01f) return@Canvas
+
+        val w = size.width
+        val h = size.height
+        val frostOrigin = Offset(w * 0.88f, h * 0.18f)
+        val maxRadius = kotlin.math.hypot(w.toDouble(), h.toDouble()).toFloat() * (0.28f + 0.95f * p)
+
+        // Spreading crystalline ice tint from top-right corner across the card
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFE0F2FE).copy(alpha = 0.28f * p),
+                    Color(0xFF93C5FD).copy(alpha = 0.22f * p),
+                    Color(0xFF1E3A5F).copy(alpha = 0.14f * p),
+                    Color.Transparent
+                ),
+                center = frostOrigin,
+                radius = maxRadius.coerceAtLeast(1f)
+            ),
+            radius = maxRadius,
+            center = frostOrigin
+        )
+
+        // Subtle frosted rim & corner ice crystals
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFBAE6FD).copy(alpha = 0.18f * p),
+                    Color.Transparent,
+                    Color(0xFF7DD3FC).copy(alpha = 0.14f * p)
+                )
+            )
+        )
+
+        // Draw crisp 6-branch ice crystal in top-right and smaller shard in bottom-left
+        val crystalStroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+        val crystalAlpha = (p * 0.72f).coerceIn(0f, 1f)
+        val crystalColor = Color(0xFFE0F2FE).copy(alpha = crystalAlpha)
+
+        fun drawSnowCrystal(center: Offset, armLen: Float) {
+            if (armLen <= 2f) return
+            for (i in 0 until 6) {
+                val angle = (i * 60.0) * PI / 180.0
+                val dx = cos(angle).toFloat()
+                val dy = sin(angle).toFloat()
+                val end = Offset(center.x + dx * armLen, center.y + dy * armLen)
+                drawLine(color = crystalColor, start = center, end = end, strokeWidth = crystalStroke.width, cap = StrokeCap.Round)
+                // Side barbs at 62% along each arm
+                val branchBase = Offset(center.x + dx * armLen * 0.62f, center.y + dy * armLen * 0.62f)
+                val barbLen = armLen * 0.28f
+                val leftA = angle + 0.58
+                val rightA = angle - 0.58
+                drawLine(
+                    color = crystalColor,
+                    start = branchBase,
+                    end = Offset(branchBase.x + cos(leftA).toFloat() * barbLen, branchBase.y + sin(leftA).toFloat() * barbLen),
+                    strokeWidth = (crystalStroke.width * 0.78f),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = crystalColor,
+                    start = branchBase,
+                    end = Offset(branchBase.x + cos(rightA).toFloat() * barbLen, branchBase.y + sin(rightA).toFloat() * barbLen),
+                    strokeWidth = (crystalStroke.width * 0.78f),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        drawSnowCrystal(Offset(w * 0.87f, h * 0.26f), 26.dp.toPx() * p)
+        drawSnowCrystal(Offset(w * 0.13f, h * 0.78f), 16.dp.toPx() * p)
+
+        // One-shot diagonal ice glint sweep when freezing activates
+        if (glintProgress in 0.01f..0.99f) {
+            val sweepX = -w * 0.3f + (w * 1.6f) * glintProgress
+            val glintPath = Path().apply {
+                moveTo(sweepX, 0f)
+                lineTo(sweepX + w * 0.22f, 0f)
+                lineTo(sweepX - w * 0.08f, h)
+                lineTo(sweepX - w * 0.30f, h)
+                close()
+            }
+            val glintAlpha = sin(glintProgress * PI).toFloat().coerceIn(0f, 1f) * 0.36f
+            drawPath(
+                path = glintPath,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color(0xFFE0F2FE).copy(alpha = glintAlpha),
+                        Color.Transparent
+                    ),
+                    startX = (sweepX - w * 0.3f),
+                    endX = (sweepX + w * 0.25f)
+                )
+            )
+        }
     }
 }

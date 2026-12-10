@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.data.BankCardPreset
+import com.example.data.CardArtworkStore
 import com.example.data.VynceDefaults
 import com.example.data.VynceRepository
 import com.example.data.export.ExcelWorkbookExporter
@@ -1502,5 +1504,82 @@ class VynceCoreTests {
         assertEquals(2, computed.subscriptionStats.activeCount)
         assertEquals(12.0, computed.subscriptionStats.monthlyBurn, 0.01)
         assertEquals(144.0, computed.subscriptionStats.yearlyProjection, 0.05)
+    }
+
+    @Test
+    fun negativeWalletBalanceParsingAndReconciliationWorkWithoutClamping() {
+        assertEquals(-500_000.0, parseMoneyInput("-500.000", CurrencyCode.IDR)!!, 0.001)
+        assertEquals(-125.50, parseMoneyInput("-125,50", CurrencyCode.USD)!!, 0.001)
+        assertEquals(-750_000.0, parseMoneyInput("-Rp 750.000", CurrencyCode.IDR)!!, 0.001)
+
+        val card = WalletCard(
+            id = "bca_od",
+            type = WalletItemType.CARD,
+            category = "Bank Card",
+            title = "BCA",
+            currency = "IDR",
+            balance = 20.0,
+            number = "1234",
+            change = "",
+            color = CardColorKey.CARD_FOREST,
+            icon = "credit_card",
+            frozen = false,
+            allocationGroup = AllocationGroup.CASH
+        )
+        val oldExp = TransactionItem(
+            id = "tx_1",
+            kind = TransactionKind.EXPENSE,
+            title = "Tagihan",
+            subtitle = "Kartu",
+            amount = 10.0,
+            category = SpendingCategory.GROCERIES_DINING,
+            cardId = "bca_od",
+            icon = "receipt",
+            timestamp = "09/12"
+        )
+        val largerExp = oldExp.copy(amount = 65.0)
+        val updatedBalances = VynceRepository.reconcileCardBalancesForUpdate(
+            cards = listOf(card),
+            oldTx = oldExp,
+            newTx = largerExp
+        )
+        // Reverts +10 (to 30), then subtracts 65 => -35.0 (negative balance preserved)
+        assertEquals(-35.0, updatedBalances["bca_od"]!!, 0.0001)
+
+        val incomeTx = TransactionItem(
+            id = "tx_inc",
+            kind = TransactionKind.INCOME,
+            title = "Bonus",
+            subtitle = "Gaji",
+            amount = 50.0,
+            category = SpendingCategory.SALARY_TRANSFERS,
+            cardId = "bca_od",
+            icon = "arrow_downward",
+            timestamp = "09/12"
+        )
+        val deletedBalances = VynceRepository.reconcileCardBalancesForDelete(
+            cards = listOf(card.copy(balance = 10.0)),
+            tx = incomeTx
+        )
+        assertEquals(-40.0, deletedBalances["bca_od"]!!, 0.0001)
+    }
+
+    @Test
+    fun bankCardPresetsCoverAllSixIndonesianBanksAndValidateHttpsUrls() {
+        val ids = BankCardPreset.entries.map { it.id }.toSet()
+        assertEquals(
+            setOf("bca", "blu_bca", "bank_jago", "seabank", "mandiri", "bri"),
+            ids
+        )
+        BankCardPreset.entries.forEach { preset ->
+            assertTrue(preset.logoUrls.isNotEmpty())
+            assertTrue(preset.logoUrls.all { CardArtworkStore.isSafeHttpsImageUrl(it) })
+            assertTrue(preset.defaultCardTitle.isNotBlank())
+        }
+
+        assertTrue(CardArtworkStore.isSafeHttpsImageUrl("https://example.com/card.png"))
+        assertFalse(CardArtworkStore.isSafeHttpsImageUrl("http://example.com/card.png"))
+        assertFalse(CardArtworkStore.isSafeHttpsImageUrl("file:///etc/passwd"))
+        assertFalse(CardArtworkStore.isSafeHttpsImageUrl(""))
     }
 }

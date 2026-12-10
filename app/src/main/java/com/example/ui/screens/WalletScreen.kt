@@ -68,6 +68,7 @@ fun WalletScreen(
 
     var filter by remember { mutableStateOf(WalletFilter.ALL) }
     var isFanned by remember { mutableStateOf(false) }
+    var isDraggingDeckCard by remember { mutableStateOf(false) }
     var addModalOpen by remember { mutableStateOf(false) }
     var editingCard by remember { mutableStateOf<WalletCard?>(null) }
     var activityCard by remember { mutableStateOf<WalletCard?>(null) }
@@ -134,10 +135,11 @@ fun WalletScreen(
         var stocks = 0.0
         var crypto = 0.0
         uiState.cards.forEach { card ->
+            val positivePart = max(0.0, card.balance)
             when (card.allocationGroup) {
-                AllocationGroup.CASH -> cash += card.balance
-                AllocationGroup.STOCKS -> stocks += card.balance
-                AllocationGroup.CRYPTO -> crypto += card.balance
+                AllocationGroup.CASH -> cash += positivePart
+                AllocationGroup.STOCKS -> stocks += positivePart
+                AllocationGroup.CRYPTO -> crypto += positivePart
             }
         }
         val total = (cash + stocks + crypto).takeIf { it > 0.0 } ?: 1.0
@@ -149,6 +151,7 @@ fun WalletScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        userScrollEnabled = !isDraggingDeckCard,
         contentPadding = PaddingValues(bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
@@ -315,7 +318,8 @@ fun WalletScreen(
                             onEditCard = { card -> editingCard = card },
                             onUpdateCardArtwork = onUpdateCardArtwork,
                             onShowToast = onShowToast,
-                            onRequestAddCard = { addModalOpen = true }
+                            onRequestAddCard = { addModalOpen = true },
+                            onDraggingStateChanged = { isDraggingDeckCard = it }
                         )
                     }
                     Column(
@@ -368,7 +372,8 @@ fun WalletScreen(
                     onEditCard = { card -> editingCard = card },
                     onUpdateCardArtwork = onUpdateCardArtwork,
                     onShowToast = onShowToast,
-                    onRequestAddCard = { addModalOpen = true }
+                    onRequestAddCard = { addModalOpen = true },
+                    onDraggingStateChanged = { isDraggingDeckCard = it }
                 )
             }
             if (frontCard != null && frontCardFlow != null) {

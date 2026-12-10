@@ -4,9 +4,16 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,6 +30,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +43,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.BankCardPreset
 import com.example.data.CardArtworkStore
 import com.example.data.rememberCardArtwork
 import com.example.model.AllocationGroup
@@ -233,11 +244,15 @@ internal fun SelectedCardDetailsCard(
                 }
             }
 
-            if (card.frozen) {
+            AnimatedVisibility(
+                visible = card.frozen,
+                enter = fadeIn(tween(240)) + expandVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
+                exit = fadeOut(tween(180)) + shrinkVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+            ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    color = Color(0xFF0EA5E9).copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("wallet_card_frozen_banner")
@@ -250,13 +265,13 @@ internal fun SelectedCardDetailsCard(
                         Icon(
                             imageVector = vynceIcon("lock"),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = Color(0xFF38BDF8),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Kartu dibekukan (Frozen) — seluruh transaksi masuk/keluar, transfer, auto-pay, dan langganan diblokir.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -358,15 +373,28 @@ internal fun SelectedCardDetailsCard(
                     }
                 }
 
+                val freezeBtnBg by animateColorAsState(
+                    targetValue = if (card.frozen) VynceTheme.colors.accent else VynceTheme.colors.surfaceContainerLow,
+                    animationSpec = tween(260),
+                    label = "freeze_btn_bg"
+                )
+                val freezeBtnFg by animateColorAsState(
+                    targetValue = if (card.frozen) VynceTheme.colors.onAccent else MaterialTheme.colorScheme.onSurface,
+                    animationSpec = tween(260),
+                    label = "freeze_btn_fg"
+                )
+                val freezeInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = { onToggleFreeze(card.id) },
+                    interactionSource = freezeInteraction,
                     modifier = Modifier
                         .weight(1f)
                         .height(42.dp)
+                        .iosPressScale(freezeInteraction, 0.95f)
                         .testTag("wallet_freeze_button"),
                     shape = CircleShape,
-                    color = if (card.frozen) VynceTheme.colors.accent else VynceTheme.colors.surfaceContainerLow,
-                    contentColor = if (card.frozen) VynceTheme.colors.onAccent else MaterialTheme.colorScheme.onSurface,
+                    color = freezeBtnBg,
+                    contentColor = freezeBtnFg,
                     border = if (card.frozen) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Row(
@@ -770,6 +798,9 @@ private fun WalletCardEditorSheet(
     }
     var didSubmit by remember(initialCard?.id) { mutableStateOf(false) }
     var isProcessingPhoto by remember(initialCard?.id) { mutableStateOf(false) }
+    var fetchingBankId by remember(initialCard?.id) { mutableStateOf<String?>(null) }
+    var urlDialogOpen by remember(initialCard?.id) { mutableStateOf(false) }
+    var urlInput by remember(initialCard?.id) { mutableStateOf("") }
     var pendingCropBitmap by remember(initialCard?.id) { mutableStateOf<Bitmap?>(null) }
     var deleteConfirmOpen by remember(initialCard?.id) { mutableStateOf(false) }
 
@@ -1020,14 +1051,52 @@ private fun WalletCardEditorSheet(
                 }
             }
 
+            val parsedBalance = remember(valueText, inputCurrency) {
+                parseMoneyInput(valueText, inputCurrency)
+            }
+            val isNegativeBalance = valueText.trimStart().startsWith("-")
             OutlinedTextField(
                 value = valueText,
                 onValueChange = { valueText = it },
                 label = { Text("Balance (${inputCurrency.name})") },
-                placeholder = { Text(if (inputCurrency == CurrencyCode.IDR) "500.000" else "250.00") },
+                placeholder = { Text(if (inputCurrency == CurrencyCode.IDR) "500.000 atau -150.000" else "250.00 or -50.00") },
                 singleLine = true,
                 textStyle = MonoTextStyle,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                trailingIcon = {
+                    Surface(
+                        onClick = {
+                            val trimmed = valueText.trimStart()
+                            valueText = if (trimmed.startsWith("-")) {
+                                trimmed.drop(1)
+                            } else {
+                                "-$trimmed"
+                            }
+                        },
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .testTag("${tagPrefix}_balance_sign_toggle"),
+                        shape = CircleShape,
+                        color = if (isNegativeBalance) MaterialTheme.colorScheme.errorContainer
+                        else VynceTheme.colors.surfaceContainerHigh,
+                        contentColor = if (isNegativeBalance) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onSurface
+                    ) {
+                        Text(
+                            text = if (isNegativeBalance) "−" else "+/−",
+                            style = MonoTextStyle.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                },
+                supportingText = if (parsedBalance != null && parsedBalance < 0.0) {
+                    {
+                        Text(
+                            text = "Saldo minus aktif (overdraft / tagihan berjalan)",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                } else null,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1277,15 +1346,95 @@ private fun WalletCardEditorSheet(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Foto desain kartu (opsional)",
+                    text = "Ambil desain kartu bank (Internet)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(BankCardPreset.entries, key = { it.id }) { preset ->
+                        val isFetchingThis = fetchingBankId == preset.id
+                        val bgChip = Color(preset.bgStartHex)
+                        Surface(
+                            onClick = {
+                                if (!isProcessingPhoto && fetchingBankId == null) {
+                                    scope.launch {
+                                        fetchingBankId = preset.id
+                                        isProcessingPhoto = true
+                                        val result = CardArtworkStore.fetchOrRenderBankCardPreset(context, preset)
+                                        isProcessingPhoto = false
+                                        fetchingBankId = null
+                                        if (result != null) {
+                                            if (customImagePath in newlySavedTempPaths && customImagePath != result.path) {
+                                                CardArtworkStore.deletePath(customImagePath)
+                                                newlySavedTempPaths = newlySavedTempPaths - customImagePath
+                                            }
+                                            customImagePath = result.path
+                                            newlySavedTempPaths = newlySavedTempPaths + result.path
+                                            selectedColor = preset.colorKey
+                                            selectedCustomHex = preset.customColorHex
+                                            if (nameText.isBlank()) {
+                                                nameText = preset.defaultCardTitle
+                                            }
+                                            onShowToast(
+                                                if (result.fromInternet) {
+                                                    "Kartu ${preset.displayName} berhasil diambil dari internet."
+                                                } else {
+                                                    "Offline — kartu ${preset.displayName} memakai desain bawaan."
+                                                }
+                                            )
+                                        } else {
+                                            onShowToast("Gagal memuat kartu ${preset.displayName}.")
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("${tagPrefix}_bank_preset_${preset.id}"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = bgChip.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, bgChip.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isFetchingThis) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = bgChip
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(bgChip)
+                                    )
+                                }
+                                Text(
+                                    text = preset.displayName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Foto desain kartu kustom (galeri / URL)",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (previewBitmap != null) {
@@ -1294,7 +1443,7 @@ private fun WalletCardEditorSheet(
                             contentDescription = "Preview foto kartu",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(width = 72.dp, height = 46.dp)
+                                .size(width = 66.dp, height = 42.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                         )
@@ -1316,21 +1465,54 @@ private fun WalletCardEditorSheet(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = vynceIcon("image"),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                             Text(
                                 text = when {
-                                    isProcessingPhoto -> "Menyesuaikan..."
-                                    previewBitmap != null -> "Ganti foto"
-                                    else -> "Pilih foto dari galeri"
+                                    isProcessingPhoto && fetchingBankId == null -> "Menyesuaikan..."
+                                    previewBitmap != null -> "Galeri"
+                                    else -> "Pilih galeri"
                                 },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            if (!isProcessingPhoto) {
+                                urlDialogOpen = true
+                            }
+                        },
+                        modifier = Modifier
+                            .height(44.dp)
+                            .testTag("${tagPrefix}_photo_url_button"),
+                        shape = CircleShape,
+                        color = VynceTheme.colors.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = vynceIcon("language"),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = "URL",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1353,7 +1535,7 @@ private fun WalletCardEditorSheet(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Box(
-                                modifier = Modifier.padding(horizontal = 14.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -1368,14 +1550,11 @@ private fun WalletCardEditorSheet(
                 }
             }
 
-            val parsedBalance = remember(valueText, inputCurrency) {
-                parseMoneyInput(valueText, inputCurrency)
-            }
             VyncePrimaryButton(
                 text = if (isEdit) "Save changes" else "Add to wallet stack",
                 containerColor = VynceTheme.colors.accent,
                 contentColor = VynceTheme.colors.onAccent,
-                enabled = nameText.isNotBlank() && parsedBalance != null && parsedBalance >= 0.0 && !isProcessingPhoto,
+                enabled = nameText.isNotBlank() && parsedBalance != null && parsedBalance.isFinite() && !isProcessingPhoto,
                 onClick = {
                     val valNum = parsedBalance ?: return@VyncePrimaryButton
                     val storedBalance = if (inputCurrency == CurrencyCode.EUR) {
@@ -1451,6 +1630,63 @@ private fun WalletCardEditorSheet(
                 }
             }
         }
+    }
+
+    if (urlDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { urlDialogOpen = false },
+            containerColor = VynceTheme.colors.surfaceContainerLowest,
+            title = {
+                Text(
+                    text = "Ambil Foto Kartu dari URL",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text("URL gambar HTTPS") },
+                    placeholder = { Text("https://...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("${tagPrefix}_photo_url_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isProcessingPhoto && CardArtworkStore.isSafeHttpsImageUrl(urlInput),
+                    onClick = {
+                        val targetUrl = urlInput.trim()
+                        urlDialogOpen = false
+                        scope.launch {
+                            isProcessingPhoto = true
+                            val decoded = CardArtworkStore.decodePreviewFromUrl(context, targetUrl)
+                            isProcessingPhoto = false
+                            if (decoded != null) {
+                                val prev = pendingCropBitmap
+                                pendingCropBitmap = decoded
+                                if (prev != null && prev !== decoded && !prev.isRecycled) {
+                                    prev.recycle()
+                                }
+                            } else {
+                                onShowToast("Gagal mengunduh gambar dari URL. Periksa koneksi internet atau link gambar.")
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("${tagPrefix}_photo_url_confirm")
+                ) {
+                    Text("Ambil")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { urlDialogOpen = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 
     if (deleteConfirmOpen && isEdit && onDelete != null) {

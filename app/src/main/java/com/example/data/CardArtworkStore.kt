@@ -4,7 +4,16 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
@@ -17,10 +26,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.example.model.CardColorKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.floor
@@ -28,18 +41,142 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+enum class BankCardPreset(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+    val defaultCardTitle: String,
+    val bgStartHex: Int,
+    val bgEndHex: Int,
+    val accentHex: Int,
+    val lightChip: Boolean,
+    val colorKey: CardColorKey,
+    val customColorHex: String,
+    val networkLabel: String,
+    val logoUrls: List<String>
+) {
+    BCA(
+        id = "bca",
+        displayName = "BCA",
+        subtitle = "Paspor BCA",
+        defaultCardTitle = "BCA",
+        bgStartHex = 0xFF0057B8.toInt(),
+        bgEndHex = 0xFF00285E.toInt(),
+        accentHex = 0xFF38BDF8.toInt(),
+        lightChip = false,
+        colorKey = CardColorKey.CARD_FOREST,
+        customColorHex = "#0057B8",
+        networkLabel = "DEBIT BCA",
+        logoUrls = listOf(
+            "https://commons.wikimedia.org/wiki/Special:FilePath/Bank_Central_Asia.svg?width=480"
+        )
+    ),
+    BLU_BCA(
+        id = "blu_bca",
+        displayName = "blu BCA",
+        subtitle = "bluDebit",
+        defaultCardTitle = "blu by BCA",
+        bgStartHex = 0xFF00B4CC.toInt(),
+        bgEndHex = 0xFF006B93.toInt(),
+        accentHex = 0xFF67E8F9.toInt(),
+        lightChip = true,
+        colorKey = CardColorKey.CARD_MINT,
+        customColorHex = "#00A8C6",
+        networkLabel = "mastercard",
+        logoUrls = listOf(
+            "https://commons.wikimedia.org/wiki/Special:FilePath/BCA_Digital.png?width=480",
+            "https://commons.wikimedia.org/wiki/Special:FilePath/BCA_Digital_logo.svg?width=480"
+        )
+    ),
+    BANK_JAGO(
+        id = "bank_jago",
+        displayName = "Bank Jago",
+        subtitle = "Jago Debit",
+        defaultCardTitle = "Bank Jago",
+        bgStartHex = 0xFFF59E0B.toInt(),
+        bgEndHex = 0xFFB45309.toInt(),
+        accentHex = 0xFF7C3AED.toInt(),
+        lightChip = false,
+        colorKey = CardColorKey.CARD_PLUM,
+        customColorHex = "#D97706",
+        networkLabel = "VISA",
+        logoUrls = listOf(
+            "https://commons.wikimedia.org/wiki/Special:FilePath/Bank_Jago_2026.svg?width=480",
+            "https://commons.wikimedia.org/wiki/Special:FilePath/Logo-jago.svg?width=480"
+        )
+    ),
+    SEABANK(
+        id = "seabank",
+        displayName = "SeaBank",
+        subtitle = "SeaBank ID",
+        defaultCardTitle = "SeaBank",
+        bgStartHex = 0xFFFF5A1F.toInt(),
+        bgEndHex = 0xFFC2320A.toInt(),
+        accentHex = 0xFFFDBA74.toInt(),
+        lightChip = true,
+        colorKey = CardColorKey.CARD_SAND,
+        customColorHex = "#EA580C",
+        networkLabel = "GPN · DEBIT",
+        logoUrls = listOf(
+            "https://commons.wikimedia.org/wiki/Special:FilePath/SeaBank.svg?width=480"
+        )
+    ),
+    MANDIRI(
+        id = "mandiri",
+        displayName = "Mandiri",
+        subtitle = "Livin' Debit",
+        defaultCardTitle = "Bank Mandiri",
+        bgStartHex = 0xFF003D79.toInt(),
+        bgEndHex = 0xFF001C3D.toInt(),
+        accentHex = 0xFFFBBF24.toInt(),
+        lightChip = false,
+        colorKey = CardColorKey.CARD_SLATE,
+        customColorHex = "#003D79",
+        networkLabel = "mandiri debit",
+        logoUrls = listOf(
+            "https://commons.wikimedia.org/wiki/Special:FilePath/Bank_Mandiri_logo_2016.svg?width=480"
+        )
+    ),
+    BRI(
+        id = "bri",
+        displayName = "Bank BRI",
+        subtitle = "BritAma",
+        defaultCardTitle = "Bank BRI",
+        bgStartHex = 0xFF00529C.toInt(),
+        bgEndHex = 0xFF002B54.toInt(),
+        accentHex = 0xFF93C5FD.toInt(),
+        lightChip = false,
+        colorKey = CardColorKey.CARD_FOREST,
+        customColorHex = "#00529C",
+        networkLabel = "BRI Debit",
+        logoUrls = listOf(
+            "https://commons.wikimedia.org/wiki/Special:FilePath/BRI_2025.svg?width=480",
+            "https://commons.wikimedia.org/wiki/Special:FilePath/Bank-Rakyat-Indonesia-Logo.svg?width=480"
+        )
+    )
+}
+
+data class BankCardFetchResult(
+    val path: String,
+    val fromInternet: Boolean
+)
+
 /**
  * Downsamples user-picked bank / e-wallet card artwork, automatically trims solid
- * Pinterest/Google padding backgrounds to tightly frame the card, and caches
- * decoded bitmaps in a KB-budgeted LRU cache with OS trim-memory responsiveness.
+ * Pinterest/Google padding backgrounds to tightly frame the card, fetches online
+ * Indonesian bank logos/cards, and caches decoded bitmaps in a KB-budgeted LRU cache.
  */
 object CardArtworkStore {
     private const val DIR_NAME = "card_artwork"
+    private const val BANK_LOGO_DIR = "bank_logos"
     private const val MAX_DIMENSION_PX = 960
     private const val ANALYSIS_PROXY_MAX_PX = 420
     private const val CARD_OUTPUT_WIDTH_PX = 720
     private const val CARD_OUTPUT_HEIGHT_PX = 450
     private const val MAX_CACHE_KB = 6 * 1024 // 6 MB decoded artwork budget
+    private const val MAX_DOWNLOAD_BYTES = 6 * 1024 * 1024
+    private const val LOGO_CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
+    private const val HTTP_USER_AGENT = "VynceWallet/1.1.2.9 (Android)"
 
     internal data class CropBounds(
         val left: Int,
@@ -135,6 +272,282 @@ object CardArtworkStore {
             canvas.drawBitmap(source, matrix, paint)
             persistCardBitmap(appContext, output)
         }.getOrNull()
+    }
+
+    suspend fun fetchOrRenderBankCardPreset(
+        context: Context,
+        preset: BankCardPreset
+    ): BankCardFetchResult? = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        runCatching {
+            val logoLoad = loadOrDownloadBankLogo(appContext, preset)
+            val cardBitmap = renderBankCardBitmap(preset, logoLoad.first)
+            if (logoLoad.first != null && logoLoad.first?.isRecycled == false) {
+                logoLoad.first?.recycle()
+            }
+            val savedPath = persistCardBitmap(appContext, cardBitmap)
+            BankCardFetchResult(path = savedPath, fromInternet = logoLoad.second)
+        }.getOrNull()
+    }
+
+    suspend fun decodePreviewFromUrl(
+        context: Context,
+        rawUrl: String
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val cleanUrl = rawUrl.trim()
+        if (!isSafeHttpsImageUrl(cleanUrl)) return@withContext null
+        if (!hasInternetConnection(appContext)) return@withContext null
+        val bytes = downloadHttpsBytes(cleanUrl) ?: return@withContext null
+        decodeScaledBitmapFromBytes(bytes, MAX_DIMENSION_PX)
+    }
+
+    internal fun isSafeHttpsImageUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return false
+        return trimmed.length in 12..1024
+    }
+
+    private fun hasInternetConnection(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun loadOrDownloadBankLogo(
+        appContext: Context,
+        preset: BankCardPreset
+    ): Pair<Bitmap?, Boolean> {
+        val cacheDir = File(appContext.filesDir, BANK_LOGO_DIR).apply { if (!exists()) mkdirs() }
+        val cachedFile = File(cacheDir, "${preset.id}.png")
+        val now = System.currentTimeMillis()
+        if (cachedFile.exists() && cachedFile.length() > 128L && (now - cachedFile.lastModified()) < LOGO_CACHE_TTL_MS) {
+            val cachedBmp = runCatching { BitmapFactory.decodeFile(cachedFile.absolutePath) }.getOrNull()
+            if (cachedBmp != null) {
+                return cachedBmp to true
+            }
+        }
+        if (hasInternetConnection(appContext)) {
+            for (candidateUrl in preset.logoUrls) {
+                val bytes = downloadHttpsBytes(candidateUrl) ?: continue
+                val decoded = decodeScaledBitmapFromBytes(bytes, 440) ?: continue
+                runCatching {
+                    FileOutputStream(cachedFile).use { out ->
+                        decoded.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                }
+                return decoded to true
+            }
+        }
+        val staleBmp = if (cachedFile.exists()) {
+            runCatching { BitmapFactory.decodeFile(cachedFile.absolutePath) }.getOrNull()
+        } else null
+        return staleBmp to (staleBmp != null)
+    }
+
+    private fun downloadHttpsBytes(startUrl: String): ByteArray? {
+        var currentUrl = startUrl
+        var redirects = 0
+        while (redirects <= 4) {
+            if (!currentUrl.startsWith("https://", ignoreCase = true)) return null
+            val conn = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: return null
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 8_000
+                conn.readTimeout = 9_000
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("User-Agent", HTTP_USER_AGENT)
+                conn.setRequestProperty("Accept", "image/png,image/jpeg,image/webp,image/*;q=0.8")
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (location.isEmpty()) return null
+                    currentUrl = if (location.startsWith("http", ignoreCase = true)) {
+                        location
+                    } else {
+                        URL(URL(currentUrl), location).toString()
+                    }
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) return null
+                conn.inputStream.use { input ->
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_DOWNLOAD_BYTES) return null
+                        buffer.write(chunk, 0, read)
+                    }
+                    return buffer.toByteArray()
+                }
+            } catch (_: Exception) {
+                return null
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun decodeScaledBitmapFromBytes(bytes: ByteArray, maxDimPx: Int): Bitmap? {
+        if (bytes.isEmpty()) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val sampled = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@runCatching null
+            val maxSide = max(sampled.width, sampled.height).coerceAtLeast(1)
+            if (maxSide > maxDimPx) {
+                val ratio = maxDimPx.toFloat() / maxSide.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    sampled,
+                    (sampled.width * ratio).roundToInt().coerceAtLeast(1),
+                    (sampled.height * ratio).roundToInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== sampled) sampled.recycle()
+                scaled
+            } else {
+                sampled
+            }
+        }.getOrNull()
+    }
+
+    private fun renderBankCardBitmap(preset: BankCardPreset, logoBitmap: Bitmap?): Bitmap {
+        val w = CARD_OUTPUT_WIDTH_PX
+        val h = CARD_OUTPUT_HEIGHT_PX
+        val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+
+        // Base metallic/matte diagonal gradient matching bank brand finish
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                preset.bgStartHex, preset.bgEndHex,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+
+        // Subtle geometric debit card curves (no harsh AI glow)
+        val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = preset.accentHex
+            alpha = 46
+            style = Paint.Style.FILL
+        }
+        val wavePath = Path().apply {
+            moveTo(w * 0.45f, 0f)
+            cubicTo(w * 0.58f, h * 0.48f, w * 0.85f, h * 0.36f, w.toFloat(), h * 0.68f)
+            lineTo(w.toFloat(), 0f)
+            close()
+        }
+        canvas.drawPath(wavePath, wavePaint)
+
+        val arcStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            alpha = 32
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        canvas.drawCircle(w * 0.88f, h * 0.78f, 165f, arcStrokePaint)
+        canvas.drawCircle(w * 0.88f, h * 0.78f, 220f, arcStrokePaint)
+
+        // EMV chip on mid-left
+        val chipRect = RectF(56f, 184f, 140f, 246f)
+        val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                chipRect.left, chipRect.top, chipRect.right, chipRect.bottom,
+                if (preset.lightChip) 0xFFF1F5F9.toInt() else 0xFFFDE68A.toInt(),
+                if (preset.lightChip) 0xFFCBD5E1.toInt() else 0xFFD97706.toInt(),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(chipRect, 12f, 12f, chipPaint)
+        val chipLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55000000
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        canvas.drawLine(chipRect.left + 26f, chipRect.top, chipRect.left + 26f, chipRect.bottom, chipLinePaint)
+        canvas.drawLine(chipRect.right - 26f, chipRect.top, chipRect.right - 26f, chipRect.bottom, chipLinePaint)
+        canvas.drawLine(chipRect.left, chipRect.centerY(), chipRect.right, chipRect.centerY(), chipLinePaint)
+
+        // Contactless wave glyph beside chip
+        val nfcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            alpha = 185
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f
+            strokeCap = Paint.Cap.ROUND
+        }
+        for (i in 1..3) {
+            val r = 10f * i
+            canvas.drawArc(166f - r, 215f - r, 166f + r, 215f + r, -45f, 90f, false, nfcPaint)
+        }
+
+        // Official bank logo badge on bottom-left / right-center so top header text never collides
+        val badgeRect = RectF(w - 264f, 160f, w - 44f, 258f)
+        val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            alpha = 238
+        }
+        canvas.drawRoundRect(badgeRect, 18f, 18f, badgeFill)
+
+        if (logoBitmap != null && logoBitmap.width > 0 && logoBitmap.height > 0) {
+            val padX = 22f
+            val padY = 16f
+            val availW = badgeRect.width() - padX * 2f
+            val availH = badgeRect.height() - padY * 2f
+            val scale = kotlin.math.min(availW / logoBitmap.width.toFloat(), availH / logoBitmap.height.toFloat())
+            val drawW = logoBitmap.width * scale
+            val drawH = logoBitmap.height * scale
+            val left = badgeRect.centerX() - drawW / 2f
+            val top = badgeRect.centerY() - drawH / 2f
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(logoBitmap, null, RectF(left, top, left + drawW, top + drawH), bmpPaint)
+        } else {
+            val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = preset.bgEndHex
+                textSize = 34f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val fm = fallbackPaint.fontMetrics
+            val baseline = badgeRect.centerY() - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(preset.displayName, badgeRect.centerX(), baseline, fallbackPaint)
+        }
+
+        // Bottom-right network & product subtitle
+        val networkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            alpha = 220
+            textSize = 22f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+            letterSpacing = 0.08f
+        }
+        canvas.drawText(preset.networkLabel, w - 48f, h - 46f, networkPaint)
+
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            alpha = 180
+            textSize = 19f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText(preset.subtitle, w - 48f, h - 76f, subtitlePaint)
+
+        return output
     }
 
     suspend fun saveFromUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
